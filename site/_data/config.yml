@@ -1,0 +1,33 @@
+title: Benthic Grid
+admin_email: wgahnagl@librepunk.club 
+
+signups_allowed: true
+
+
+license: 
+  name: CC0 License 
+  url: https://creativecommons.org/publicdomain/zero/1.0/
+
+
+# Theme Information 
+logo: "images/benthic_round.svg"
+colors: 
+  primary_lighter: "#515bac"
+  tertiary: "#ffcc55" 
+  base: "#0c1552"
+  primary: "#4956ba"
+  primary_desaturated: "#7781bd"
+  primary_darker: "#2f387f"
+  tertiary_darker: "#d1a847"
+  tertiary_contrast: "#1d2242"
+  grey: "#1d2242"
+  dark: "#0a1241"
+  darker: "#09113d"
+  darkest: "#070d30"
+  gradient_1: "#161f63"
+  primary_gradient_1: "#47509c"
+  primary_gradient_2: "#3d458b"
+  primary_gradient_3: "#333a7b"
+  primary_gradient_4: "#282f6b"
+  primary_gradient_5: "#1e255c"
+  

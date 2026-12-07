@@ -1,0 +1,67 @@
+<div id="error-overlay" class="error-overlay" role="alert" aria-live="assertive"></div>
+<style>
+  .error-overlay {
+    position: fixed;
+    top: 5.5rem;
+    right: 1.5rem;
+    z-index: 9999;
+
+    display: none;
+    max-width: 360px;
+
+    opacity: 1;
+    transition: opacity 1.2s ease;
+    pointer-events: none;
+  }
+
+  .error-overlay.visible {
+    display: block;
+  }
+
+  .error-overlay.fade-out {
+    opacity: 0;
+  }
+
+  .error-overlay .error-card {
+    padding: 1rem 1.4rem;
+    border-radius: 14px;
+    background: #fde8e8;
+    border: 1.5px solid #f5b5b5;
+    color: #8a1f1f;
+    font: 500 0.95rem/1.4 'Segoe UI', Roboto, system-ui, sans-serif;
+    text-align: left;
+    box-shadow: 0 16px 32px -12px rgba(0, 0, 0, 0.35);
+  }
+</style>
+<script>
+  (function () {
+    const MESSAGES = {
+      missing_credentials: "Please fill in all fields.",
+      invalid_credentials: "Incorrect name or password.",
+      session_expired:     "Your session expired — please log in again.",
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("error");
+    if (!code) return;
+
+    const overlay = document.getElementById("error-overlay");
+    if (!overlay) return;
+
+    const message = MESSAGES[code] || "Something went wrong. Please try again.";
+
+    overlay.innerHTML = `<div class="error-card">${message}</div>`;
+    overlay.classList.add("visible");
+
+    // fade out after a readable delay, then clean up
+    setTimeout(() => {
+      overlay.classList.add("fade-out");
+      setTimeout(() => {
+        overlay.remove();
+        const url = new URL(window.location.href);
+        url.searchParams.delete("error");
+        window.history.replaceState({}, "", url);
+      }, 1200);   // matches transition
+    }, 2500);     // how long it stays visible
+  })();
+</script>

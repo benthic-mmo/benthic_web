@@ -1,0 +1,18 @@
+[package]
+name = "benthic_web"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+actix-session = { version = "0.12.0", features = ["cookie-session"] }
+actix-web = "4.21.0"
+actix-web-rust-embed-responder = "2.4.0"
+reqwest = {version = "0.13.5"}
+rust-embed = "8.14.0"
+serde = {version = "1.0.229", features = ["derive"]}
+serde_json = "1.0.157"
+
+
+[build-dependencies]
+serde = {version = "1.0.229", features = ["derive"]}
+serde_yaml = "0.9.34"
