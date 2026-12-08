@@ -2,6 +2,8 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use rand::RngExt;
+
 fn main() {
     println!("cargo:rerun-if-changed=config.yml");
     println!("cargo:rerun-if-changed=site/_config.yml");
@@ -13,6 +15,24 @@ fn main() {
 
     let site_dir = Path::new("site");
     let data_dir = site_dir.join("_data");
+
+    let key_path = Path::new(".session_key.txt");
+    let _session_key = if key_path.exists() {
+        fs::read_to_string(key_path)
+            .expect("Failed to read session_key.txt")
+            .trim()
+            .to_string()
+    } else {
+        let bytes: [u8; 32] = rand::rng().random();
+        let key: String = bytes.iter().map(|b| format!("{:02x}", b)).collect();
+        fs::write(key_path, &key).expect("Failed to write session_key.txt");
+        println!(
+            "cargo:warning=Generated new session_key in session_key.txt ({} chars). \
+             Add session_key.txt to .gitignore.",
+            key.len()
+        );
+        key
+    };
 
     let config_contents = fs::read_to_string("config.yml").expect("Failed to read config.yml");
 

@@ -7,12 +7,27 @@ edition = "2024"
 actix-session = { version = "0.12.0", features = ["cookie-session"] }
 actix-web = "4.21.0"
 actix-web-rust-embed-responder = "2.4.0"
+confirm-email = "0.1.3"
+lettre = { version = "0.11", default-features = false, features = [
+    "builder",
+    "hostname",
+    "smtp-transport",
+    "tokio1",
+    "tokio1-rustls-tls",
+] }
 reqwest = {version = "0.13.5"}
 rust-embed = "8.14.0"
 serde = {version = "1.0.229", features = ["derive"]}
 serde_json = "1.0.157"
-
+validator-rs = "0.1.2"
+serde_yaml = "0.9.34"
+rand = "0.10.4"
+env_logger = "0.11.12"
+log = "0.4.35"
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "sqlite", "macros", "chrono"] }
+argon2 = "0.6.0"
+chrono = "0.4.45"
 
 [build-dependencies]
 serde = {version = "1.0.229", features = ["derive"]}
-serde_yaml = "0.9.34"
+rand = "0.10.4"

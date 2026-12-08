@@ -2,4 +2,4 @@ permalink: pretty
 
 collections:
   emails:
-    output: fase
+    output: false

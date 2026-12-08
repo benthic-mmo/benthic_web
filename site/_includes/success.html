@@ -1,0 +1,67 @@
+<div id="success-overlay" class="success-overlay" role="status" aria-live="polite"></div>
+<style>
+  .success-overlay {
+    position: fixed;
+    top: 5.5rem;
+    right: 1.5rem;
+    z-index: 9999;
+
+    display: none;
+    max-width: 360px;
+
+    opacity: 1;
+    transition: opacity 1.2s ease;
+    pointer-events: none;
+  }
+
+  .success-overlay.visible {
+    display: block;
+  }
+
+  .success-overlay.fade-out {
+    opacity: 0;
+  }
+
+  .success-overlay .success-card {
+    padding: 1rem 1.4rem;
+    border-radius: 14px;
+    background: #e6f6ec;
+    border: 1.5px solid #a8dbb8;
+    color: #1e5b3a;
+    font: 500 0.95rem/1.4 'Segoe UI', Roboto, system-ui, sans-serif;
+    text-align: left;
+    box-shadow: 0 16px 32px -12px rgba(0, 0, 0, 0.35);
+  }
+</style>
+<script>
+  (function () {
+    const MESSAGES = {
+      check_email: "Check your email for a confirmation link.",
+      confirmed: "Email confirmed. Please log in.",
+      password_set: "Password set. Welcome!",
+      logged_out: "You've been logged out.",
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("status");
+    if (!code) return;
+
+    const overlay = document.getElementById("success-overlay");
+    if (!overlay) return;
+
+    const message = MESSAGES[code] || "Success!";
+
+    overlay.innerHTML = `<div class="success-card">${message}</div>`;
+    overlay.classList.add("visible");
+
+    setTimeout(() => {
+      overlay.classList.add("fade-out");
+      setTimeout(() => {
+        overlay.remove();
+        const url = new URL(window.location.href);
+        url.searchParams.delete("status");
+        window.history.replaceState({}, "", url);
+      }, 1200);
+    }, 2500);
+  })();
+</script>

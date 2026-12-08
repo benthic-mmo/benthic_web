@@ -1,6 +1,27 @@
 ---
 layout: email
+permalink: /emails/confirmation.html
 ---
-<p>Hi __FIRST_NAME__,</p>
-<p>Click below to confirm your __GRID_NAME__ account.</p>
-<p><a href="__CONFIRM_URL__" class="button">Confirm email</a></p>
+<div class="email_confirmation">
+  <h3>Hello __FIRST_NAME__!</h3>
+  {{ site.data.emails.confirmation_welcome}}
+  <p>Click below to confirm your __GRID_NAME__ account.</p>
+  <p><a href="__CONFIRM_URL__" class="email-button">Confirm Email</a></p>
+  <p>This link expires in 1 hour.</p>
+</div>
+<style>
+  .email_confirmation { text-align: center; }
+  .email_confirmation .email-button,
+  .email_confirmation .email-button:visited,
+  .email_confirmation .email-button:hover,
+  .email_confirmation .email-button:focus {
+    display: inline-block;
+    background-color: {{ site.data.config.colors.tertiary }};
+    color: {{ site.data.config.colors.base }};
+    padding: 0.9rem 5rem;
+    border-radius: 12px;
+    font-weight: 600;
+    font-size: 1.1rem;
+    text-decoration: none;
+  }
+</style>

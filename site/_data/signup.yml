@@ -1,2 +1,4 @@
 approve: Registration is currently approve only. Submit your email and a reason for joining, and an admin will provide you access shortly!
 closed: Registration on this grid is currently closed. Check back later!
+
+email_confirm_message: Email successfully verified! Set your password to complete verification.
