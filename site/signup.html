@@ -5,7 +5,7 @@ title: Main
 <div class="signup-page">
 <div class="bubble">
 <h1>Sign Up</h1>
-  <div class="bubble good wavy signup-form">
+  <div class="bubble surface-elevated on-contrast wavy signup-form">
     {% case site.data.settings.signups_allowed %}
       {% when "open" %}
         <form method="POST" action="/signup">
@@ -18,17 +18,18 @@ title: Main
             <input type="text" id="last_name" name="last_name">
           </div>
           <div class="field">
-            <label for="password">Password:</label>
-            <input type="password" id="password" name="password">
+            <label for="email">Email:</label>
+            <input type="email" id="email" name="email">
           </div>
           <button type="submit">Sign up</button>
         </form>
 
       {% when "request" %}
+        <div class="bubble contrast info-bubble">
+          <h3>{{ site.data.signup.approve }}</h3>
+        </div>
+
         <form method="POST" action="/request-access">
-        <div class="bubble">
-          {{ site.data.signup.approve }}
-          </div>
           <div class="field">
             <label for="email">Email:</label>
             <input type="email" id="email" name="email">
@@ -41,15 +42,23 @@ title: Main
         </form>
 
       {% when "closed" %}
-      <p class="signup-closed"><div class="bubble">{{ site.data.signup.closed }}</div></p>
+      <div class = "bubble contrast info-bubble">
+        <p class="signup-closed"><h3>{{ site.data.signup.closed }}</h3></p>
+      </div>
 
   {% else %}
+      <div class = "bubble contrast info-bubble">
     <p class="signup-closed">Signups are currently closed.</p>
+        </div>
 
 {% endcase %}  </div>
 </div>
 </div>
 <style>
+  .signup-page .info-bubble{
+    margin-top: 4rem;
+    text-align: center;
+  }
   .signup-form button {
     min-width: 75%;
     align-self: center;
