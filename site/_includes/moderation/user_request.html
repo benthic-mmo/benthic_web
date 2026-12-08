@@ -1,0 +1,63 @@
+<details class="admin-row">
+  <summary class="row-summary is-pending">
+    <span class="summary-name">
+      <strong>__USER_NAME__</strong>
+    </span>
+    <span class="summary-email">__USER_EMAIL__</span>
+    <span class="summary-role __STATUS_CLASS__">
+      __STATUS_LABEL__
+    </span>
+    <span class="summary-login login-never">
+      __REQUESTED_AT__
+    </span>
+  </summary>
+  <div class="row-body">
+    <p>Requested on __REQUESTED_AT__.</p>
+    __REQUEST_REASON__
+    <div class="row-actions">
+      <form
+        method="post"
+        action="/moderation/users/approve"
+        class="inline-action"
+        __APPROVE_HIDDEN__
+      >
+        <input
+          type="hidden"
+          name="user_id"
+          value="__USER_ID__"
+        >
+        <button type="submit" class="btn-mini">
+          Approve
+        </button>
+      </form>
+      <form
+        method="post"
+        action="/moderation/users/delete"
+        class="inline-action"
+        __REJECT_HIDDEN__
+        onsubmit="return confirm('Reject and delete __USER_NAME__?');"
+      >
+        <input
+          type="hidden"
+          name="user_id"
+          value="__USER_ID__"
+        >
+        <button type="submit" class="btn-mini danger">
+          Reject
+        </button>
+      </form>
+      <span
+        class="muted"
+        __APPROVED_LABEL_HIDDEN__
+      >
+        approved — awaiting email
+      </span>
+
+    </div>
+  </div>
+</details>
+<style>
+[hidden] {
+    display: none !important;
+}
+</style>

@@ -1,4 +1,10 @@
 <style>
+
+:root {
+  --tertiary: {{ site.data.settings.colors.tertiary }};
+  --tertiary-darker: {{ site.data.settings.colors.tertiary_darker }};
+}
+
   /* ============================================================
      BASE / RESET
      ============================================================ */
@@ -251,6 +257,10 @@
   /* ============================================================
      BUBBLE ROWS / COLUMNS
      ============================================================ */
+  .info-bubble{
+    margin-top: 4rem;
+    text-align: center;
+  }
   .bubble-row {
     display: flex;
     flex-wrap: wrap;

@@ -1,0 +1,97 @@
+---
+layout: default
+title: Main
+---
+<div class="bubble bubble--max">
+  <h1>
+      Account Settings
+  </h1>
+<div class="bubble surface-dark account-menu">
+  <ul class="menu">
+    <li class="menu-group">
+      <span class="menu-group-title">Profile</span>
+      <ul class="menu-sub">
+        <li><a href="/account/email">Change Email</a></li>
+        <li><a href="/account/name">Change Name</a></li>
+      </ul>
+    </li>
+
+    <li class="menu-group">
+      <span class="menu-group-title">Security</span>
+      <ul class="menu-sub">
+        <li><a href="/account/password">Change Password</a></li>
+      </ul>
+    </li>
+
+    <li class="menu-group">
+      <span class="menu-group-title">Preferences</span>
+      <ul class="menu-sub">
+      </ul>
+    </li>
+
+    <li><hr></li>
+
+    <li class="menu-group">
+      <span class="menu-group-title">Danger Zone</span>
+      <ul class="menu-sub">
+        <li><a href="/account/delete" class="danger">Delete Account</a></li>
+      </ul>
+    </li>
+  </ul>
+</div>
+
+<style>
+  .account-menu .menu {
+    list-style: none;
+    padding-left: 0;
+    margin: 0;
+  }
+
+  .account-menu .menu-group {
+    margin-bottom: 1.25rem;
+  }
+
+  .account-menu .menu-group-title {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    opacity: 0.7;
+    margin-bottom: 0.4rem;
+    color: {{ site.data.settings.colors.tertiary }};
+  }
+
+  .account-menu .menu-sub {
+    list-style: none;
+    padding-left: 1rem;
+    margin: 0;
+    border-left: 2px solid {{ site.data.settings.colors.primary_lighter }};
+  }
+
+  .account-menu .menu-sub li {
+    margin: 0.25rem 0;
+  }
+
+  .account-menu .menu-sub a {
+    display: block;
+    padding: 0.3rem 0.25rem;
+    text-decoration: none;
+    color: inherit;
+  }
+
+  .account-menu .menu-sub a:hover {
+    color: {{ site.data.settings.colors.tertiary_darker }};
+  }
+
+  .account-menu .menu-sub a.danger {
+    /* Use your theme's error/danger color if it has one: */
+    color: {{ site.data.settings.colors.danger | default: site.data.settings.colors.tertiary_darker }};
+  }
+
+  .account-menu hr {
+    border: 0;
+    border-top: 1px solid {{ site.data.settings.colors.primary_lighter }};
+    margin: 1rem 0;
+  }
+</style>

@@ -1,7 +1,65 @@
-<div class="sidebar-auth">
-  <p class="sidebar-user">Signed in as <strong>{{ user_name }}</strong></p>
-  <a href="/account" class="sidebar-link">My Account</a>
-  <form method="post" action="/api/logout" class="sidebar-logout-form">
-    <button type="submit" class="sidebar-link">Log Out</button>
-  </form>
-</div>
+<nav class="navbar-auth">
+  <ul class="menu">
+    <!-- USER -->
+    <li class="menu-group-title">Account</li>
+    <li><a href="/account">My Account</a></li>
+
+    <!-- MODERATOR_START -->
+    <li><hr></li>
+    <li class="menu-group-title">Moderation</li>
+    <li><a href="/moderation/users">Users</a></li>
+    <!-- MODERATOR_END -->
+
+    <!-- ADMIN_START -->
+    <li><hr></li>
+    <li class="menu-group-title">Administration</li>
+    <li><a href="/admin/dashboard">Dashboard</a></li>
+    <!-- ADMIN_END -->
+
+    <li><hr></li>
+    <li class="navbar-user">
+      <strong class="navbar-username">Signed in as: __FIRST_NAME__ __LAST_NAME__</strong>
+    </li>
+    <li class="navbar-logout">
+      <form method="post" action="/logout" class="navbar-logout-form">
+        <button type="submit" class="navbar-link">Log Out</button>
+      </form>
+    </li>
+  </ul>
+</nav>
+<style>
+.navbar-auth .menu-group-title {
+  display: block;
+  list-style: none;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  opacity: 0.7;
+  margin: 0.4rem 0;
+  padding-left: 0.5rem;
+  color: var(--tertiary);    
+}
+.navbar-user {
+  text-align: center;
+  list-style: none;
+  padding: 0.75rem 0 1rem; 
+}
+
+.navbar-username {
+  font-weight: 700;
+  color: var(--tertiary);
+  display: inline-block;
+}
+
+.navbar-logout {
+  display: flex;
+  justify-content: center;
+  list-style: none;
+  padding-bottom: 0.75rem;
+}
+
+.navbar-logout-form {
+  margin: 0;
+}
+</style>

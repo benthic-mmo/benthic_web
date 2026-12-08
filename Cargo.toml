@@ -15,7 +15,7 @@ lettre = { version = "0.11", default-features = false, features = [
     "tokio1",
     "tokio1-rustls-tls",
 ] }
-reqwest = {version = "0.13.5"}
+reqwest = {version = "0.13.5", features=["form"]}
 rust-embed = "8.14.0"
 serde = {version = "1.0.229", features = ["derive"]}
 serde_json = "1.0.157"
@@ -27,6 +27,8 @@ log = "0.4.35"
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "sqlite", "macros", "chrono"] }
 argon2 = "0.6.0"
 chrono = "0.4.45"
+html-escape = "0.3.1"
+uuid = { version = "1.29.3", features = ["v4"] }
 
 [build-dependencies]
 serde = {version = "1.0.229", features = ["derive"]}

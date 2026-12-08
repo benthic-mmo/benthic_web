@@ -5,7 +5,7 @@ permalink: /emails/confirmation.html
 <div class="email_confirmation">
   <h3>Hello __FIRST_NAME__!</h3>
   {{ site.data.emails.confirmation_welcome}}
-  <p>Click below to confirm your __GRID_NAME__ account.</p>
+  <p>Click below to confirm your {{ site.data.config.grid_name }} account.</p>
   <p><a href="__CONFIRM_URL__" class="email-button">Confirm Email</a></p>
   <p>This link expires in 1 hour.</p>
 </div>

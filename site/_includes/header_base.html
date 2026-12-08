@@ -5,13 +5,13 @@
 
     <label for="toggle" class="hamburger" aria-label="Toggle navigation menu">☰</label>
 
-    <a href="{{ / | relative_url }}" class="site-logo">
+    <a href="{{ '/' | relative_url }}" class="header-brand">
       {{ site.data.settings.grid_name }}
     </a>
 
     <nav class="auth-nav" aria-label="Account navigation">
       <!--HEADER_AUTH-->
-      <!--This is changed by the reust client depending on login status-->
+      <!-- This is replaced by the Rust client depending on login status -->
     </nav>
 
   </div>
@@ -35,17 +35,18 @@
     box-sizing: border-box;
 
     display: grid;
-    grid-template-columns: 2rem minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     column-gap: 0.75rem;
 
+    /* Reserve the fixed hamburger's space. The hamburger is
+       position: fixed, so it does NOT occupy a grid track —
+       this padding is what keeps the brand from sliding under it. */
     padding-left: 2.75rem;
     transition: padding-left 0.3s ease;
     min-height: 4rem;
   }
 
-  /* "open" state: header shifts only when #toggle is checked.
-     `:has()` on .site-header keeps this scoped to the header element. */
   body:has(#toggle:checked) .site-header .header-container {
     padding-left: calc(250px + 3.25rem);
     max-width: calc(1200px + 250px + 3.25rem);
@@ -54,6 +55,7 @@
   .site-header .hamburger {
     position: fixed;
     left: 0.75rem;
+    z-index: 1001;
 
     display: inline-flex;
     align-items: center;
@@ -73,8 +75,7 @@
     border-radius: 6px;
     color: {{ site.data.settings.colors.tertiary }};
 
-    z-index: 1001;
-    transition: left 0.3s ease, background-color 0.15s ease;
+    transition: left 0.3s ease, color 0.15s ease;
   }
 
   .site-header .hamburger:hover {
@@ -83,13 +84,11 @@
 
   body:has(#toggle:checked) .site-header .hamburger {
     left: calc(250px + 0.5rem);
-    background-color: transparent;
   }
 
-  .site-header .site-logo {
-    grid-column: 2;
+  .site-header .header-brand {
+    grid-column: 1;
     display: block;
-    width: 100%;
     min-width: 0;
     max-width: 100%;
     margin: 0;
@@ -102,7 +101,7 @@
   }
 
   .site-header .auth-nav {
-    grid-column: 3;
+    grid-column: 2;
     display: flex;
     align-items: center;
     justify-self: end;
@@ -114,46 +113,9 @@
     white-space: nowrap;
   }
 
-  .site-header .btn-login {
-    text-decoration: none;
-    font-weight: 500;
-    font-size: 1rem;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-
-  .site-header .btn-login:hover {
-    color: {{ site.data.settings.colors.tertiary_darker }};
-  }
-
-  .site-header .btn-signup {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-
-    background-color: {{ site.data.settings.colors.primary_lighter }};
-    color: {{ site.data.settings.colors.tertiary }};
-
-    text-decoration: none;
-    padding: 0.5rem 1rem;
-    border-radius: 6px;
-
-    font-weight: 500;
-    font-size: 1rem;
-    white-space: nowrap;
-
-    flex-shrink: 0;
-    transition: background-color 0.15s ease;
-  }
-
-  .site-header .btn-signup:hover {
-    background-color: {{ site.data.settings.colors.primary_darker }};
-  }
-
   @media (max-width: 900px) {
     .site-header { padding: 0.5rem 1rem; }
     .site-header .header-container {
-      grid-template-columns: 1.8rem minmax(0, 1fr) auto;
       column-gap: 0.5rem;
       padding-left: 2.3rem;
     }
@@ -171,17 +133,13 @@
     body:has(#toggle:checked) .site-header .hamburger {
       left: calc(250px + 0.5rem);
     }
-    .site-header .site-logo { font-size: 1.1rem; }
+    .site-header .header-brand { font-size: 1.1rem; }
     .site-header .auth-nav { gap: 0.5rem; }
-    .site-header .btn-login,
-    .site-header .btn-signup { font-size: 0.9rem; }
-    .site-header .btn-signup { padding: 0.45rem 0.75rem; }
   }
 
   @media (max-width: 600px) {
     .site-header { padding: 0.5rem 0.75rem; }
     .site-header .header-container {
-      grid-template-columns: 1.6rem minmax(0, 1fr) auto;
       column-gap: 0.5rem;
       padding-left: 2.1rem;
     }
@@ -199,15 +157,13 @@
     body:has(#toggle:checked) .site-header .hamburger {
       left: calc(250px + 0.4rem);
     }
-    .site-header .site-logo { font-size: 1rem; }
+    .site-header .header-brand { font-size: 1rem; }
     .site-header .auth-nav { gap: 0; }
-    .site-header .btn-signup { padding: 0.4rem 0.65rem; font-size: 0.85rem; }
   }
 
   @media (max-width: 300px) {
-    .site-header { padding-left: 0.5rem; padding-right: 0.5rem; }
+    .site-header { padding: 0.5rem 0.5rem; }
     .site-header .header-container {
-      grid-template-columns: 1.6rem minmax(0, 1fr) auto;
       column-gap: 0.35rem;
       padding-left: 1.95rem;
     }
@@ -215,7 +171,6 @@
       padding-left: calc(250px + 2.35rem);
       max-width: calc(1200px + 250px + 2.35rem);
     }
-    .site-header .site-logo { font-size: 0.85rem; }
-    .site-header .btn-signup { padding: 0.35rem 0.45rem; font-size: 0.75rem; }
+    .site-header .header-brand { font-size: 0.85rem; }
   }
 </style>

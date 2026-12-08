@@ -1,0 +1,28 @@
+---
+layout: error
+title: Error
+body_class: error-page
+---
+
+<div class="bubble bubble--max">
+    <h1>
+      {{ site.data.grid_unavailable.message }}
+    </h1>
+  <div class="bubble surface-elevated wavy error-content">
+
+    <p>{{ site.data.grid_unavailable.tagline }}</p>
+  </div>
+</div>
+
+<style>
+.bubble--max {
+  max-width: 1000px;
+  width: 100%;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.error-content {
+  text-align: center;
+}
+</style>

@@ -1,51 +1,103 @@
-mod auth;
 mod db;
-mod email;
+mod grid;
+mod grid_status;
+mod routes;
 
 use actix_session::{Session, SessionMiddleware, storage::CookieSessionStore};
 use actix_web::{
-    App, HttpResponse, HttpServer,
+    App, Error, HttpResponse, HttpServer,
+    body::{BoxBody, MessageBody},
     cookie::Key,
-    web::{self, Form, Path},
+    dev::{ServiceRequest, ServiceResponse},
+    middleware::{Next, from_fn},
+    web::{self, Path},
 };
-use confirm_email::{generate_token_with_expiration, validate_token};
+use reqwest::Client;
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
-use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
-use validator_rs::is_valid_email;
+use sqlx::sqlite::SqlitePoolOptions;
 
-use crate::{
-    auth::hash_password,
-    db::{find_by_email, find_by_token},
-    email::send_challenge_email,
-};
+use crate::grid_status::GridStatus;
 
 fn default_smtp_port() -> u16 {
     587
 }
 
-#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SmtpTls {
+    #[default]
     Starttls,
     Tls,
     Plain,
 }
-impl Default for SmtpTls {
-    fn default() -> Self {
-        SmtpTls::Starttls
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct EmailConfig {
+    pub from_name: String,
+    pub from_address: String,
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    #[serde(default)]
+    pub subject_prefix: String,
+    pub smtp: SmtpConfig,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct SmtpConfig {
+    pub host: String,
+    #[serde(default = "default_smtp_port")]
+    pub port: u16,
+    pub user: String,
+    pub pass: String,
+    pub tls: SmtpTls,
+}
+
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SignupStatus {
+    Open,
+    Closed,
+    Request,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SiteConfig {
+    pub grid_name: String,
+    pub base_url: String,
+    pub grid_url: String,
+    #[serde(default)]
+    pub admin_email: Option<String>,
+    pub email: EmailConfig,
+    pub logo_email: String,
+    pub signups_allowed: SignupStatus,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+pub enum Permission {
+    Admin = 0,
+    Moderator = 5,
+    User = 99,
+}
+
+impl Permission {
+    pub fn from_db(role: i64) -> Self {
+        match role {
+            r if r <= Permission::Admin as i64 => Permission::Admin,
+            r if r <= Permission::Moderator as i64 => Permission::Moderator,
+            _ => Permission::User,
+        }
+    }
+
+    /// "This tier or above" — lower number = more privileged.
+    pub fn at_least(self, min: Permission) -> bool {
+        (self as i64) <= (min as i64)
     }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub enum Permission {
-    User,
-    Admin,
-    Moderator,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct UserSession {
+    pub id: i64,
     pub first_name: String,
     pub last_name: String,
     pub logged_in: bool,
@@ -55,98 +107,182 @@ pub struct UserSession {
 
 #[derive(RustEmbed)]
 #[folder = "site/_site/"]
-struct JekyllAssets;
-
-#[derive(Deserialize)]
-struct LoginForm {
-    first_name: String,
-    last_name: String,
-    password: String,
-}
-
-#[derive(Deserialize)]
-struct SignupForm {
-    first_name: String,
-    last_name: String,
-    email: String,
-}
-
-#[derive(Deserialize, Clone)]
-struct EmailConfig {
-    from_name: String,
-    from_address: String,
-    #[serde(default)]
-    reply_to: Option<String>,
-    #[serde(default)]
-    subject_prefix: String,
-    smtp: SmtpConfig,
-}
-
-#[derive(Deserialize, Clone)]
-struct SmtpConfig {
-    host: String,
-    #[serde(default = "default_smtp_port")]
-    port: u16,
-    user: String,
-    pass: String,
-    tls: SmtpTls,
-}
-
-#[derive(Deserialize)]
-struct SiteConfig {
-    grid_name: String,
-    base_url: String,
-    #[serde(default)]
-    admin_email: Option<String>,
-    email: EmailConfig,
-}
+pub(crate) struct JekyllAssets;
 
 const SIDEBAR_GUEST: &str = include_str!("../site/_includes/navbars/guest.html");
+const SIDEBAR_USER: &str = include_str!("../site/_includes/navbars/user.html");
 const SIDEBAR_MARKER: &str = "<!-- NAVBAR_AUTH -->";
 
 const HEADER_GUEST: &str = include_str!("../site/_includes/headers/guest.html");
+const HEADER_USER: &str = include_str!("../site/_includes/headers/user.html");
 const HEADER_MARKER: &str = "<!--HEADER_AUTH-->";
 
 const CONFIG_YML: &str = include_str!("../config.yml");
 const SESSION_KEY: &str = include_str!("../.session_key.txt");
+const INTERNAL_API_KEY: &str = include_str!("../.internal_api_key.txt");
 
-fn inject_sidebar(html: &str) -> String {
+pub(crate) fn current_user(session: &Session) -> Option<UserSession> {
+    session
+        .get::<UserSession>("user")
+        .ok()
+        .flatten()
+        .filter(|u| u.logged_in && u.verified)
+}
+
+fn strip_between(html: &str, start: &str, end: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(i) = rest.find(start) {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + start.len()..];
+        match after.find(end) {
+            Some(j) => rest = &after[j + end.len()..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn render_sidebar(viewer: Option<&UserSession>) -> String {
+    let mut s = SIDEBAR_USER.to_string();
+    let is_mod_or_above = viewer
+        .map(|u| u.permissions.at_least(Permission::Moderator))
+        .unwrap_or(false);
+    if is_mod_or_above {
+        s = s
+            .replace("<!-- MODERATOR_START -->", "")
+            .replace("<!-- MODERATOR_END -->", "");
+    } else {
+        s = strip_between(&s, "<!-- MODERATOR_START -->", "<!-- MODERATOR_END -->");
+    }
+    let is_admin = viewer
+        .map(|u| u.permissions.at_least(Permission::Admin))
+        .unwrap_or(false);
+    if is_admin {
+        s = s
+            .replace("<!-- ADMIN_START -->", "")
+            .replace("<!-- ADMIN_END -->", "");
+    } else {
+        s = strip_between(&s, "<!-- ADMIN_START -->", "<!-- ADMIN_END -->");
+    }
+    if let Some(u) = viewer {
+        s = s
+            .replace("__FIRST_NAME__", &u.first_name)
+            .replace("__LAST_NAME__", &u.last_name);
+    }
+    s
+}
+
+fn render_header(viewer: Option<&UserSession>) -> String {
+    let mut s = HEADER_USER.to_string();
+    let is_mod_or_above = viewer
+        .map(|u| u.permissions.at_least(Permission::Moderator))
+        .unwrap_or(false);
+    if is_mod_or_above {
+        s = s
+            .replace("<!-- MODERATOR_START -->", "")
+            .replace("<!-- MODERATOR_END -->", "");
+    } else {
+        s = strip_between(&s, "<!-- MODERATOR_START -->", "<!-- MODERATOR_END -->");
+    }
+    let is_admin = viewer
+        .map(|u| u.permissions.at_least(Permission::Admin))
+        .unwrap_or(false);
+    if is_admin {
+        s = s
+            .replace("<!-- ADMIN_START -->", "")
+            .replace("<!-- ADMIN_END -->", "");
+    } else {
+        s = strip_between(&s, "<!-- ADMIN_START -->", "<!-- ADMIN_END -->");
+    }
+    if let Some(u) = viewer {
+        s = s
+            .replace("__FIRST_NAME__", &u.first_name)
+            .replace("__LAST_NAME__", &u.last_name);
+    }
+    s
+}
+
+fn inject_sidebar(html: &str, viewer: Option<&UserSession>) -> String {
     let Some(idx) = html.find(SIDEBAR_MARKER) else {
         return html.to_string();
     };
-    let mut out = String::with_capacity(html.len() + 256);
+    let fragment = match viewer {
+        Some(_) => render_sidebar(viewer),
+        None => SIDEBAR_GUEST.to_string(),
+    };
+    let mut out = String::with_capacity(html.len() + fragment.len());
     out.push_str(&html[..idx]);
-    out.push_str(SIDEBAR_GUEST);
+    out.push_str(&fragment);
     out.push_str(&html[idx + SIDEBAR_MARKER.len()..]);
     out
 }
 
-fn inject_header(html: &str) -> String {
+fn inject_header(html: &str, viewer: Option<&UserSession>) -> String {
     let Some(idx) = html.find(HEADER_MARKER) else {
         return html.to_string();
     };
-    let mut out = String::with_capacity(html.len() + 256);
+    let fragment = match viewer {
+        Some(_) => render_header(viewer),
+        None => HEADER_GUEST.to_string(),
+    };
+    let mut out = String::with_capacity(html.len() + fragment.len());
     out.push_str(&html[..idx]);
-    out.push_str(HEADER_GUEST);
+    out.push_str(&fragment);
     out.push_str(&html[idx + HEADER_MARKER.len()..]);
     out
 }
 
-async fn serve_index() -> HttpResponse {
-    serve_file("index.html").await
+pub(crate) fn render_page(content: &str, viewer: Option<&UserSession>) -> HttpResponse {
+    let html = inject_sidebar(content, viewer);
+    let html = inject_header(&html, viewer);
+    HttpResponse::Ok()
+        .content_type("text/html; charset=utf-8")
+        .body(html)
 }
 
-async fn serve_page(path: Path<String>) -> HttpResponse {
+fn under(path: &str, prefix: &str) -> bool {
+    let first = path.split('/').next().unwrap_or("");
+    first.eq_ignore_ascii_case(prefix)
+}
+
+async fn serve_index(session: Session) -> HttpResponse {
+    serve_file("index.html", &session).await
+}
+
+async fn serve_page(path: Path<String>, session: Session) -> HttpResponse {
     let mut target = path.into_inner();
     if target.is_empty() || target.ends_with('/') {
         target.push_str("index.html");
     } else if !target.contains('.') {
         target.push_str("/index.html");
     }
-    serve_file(&target).await
+    serve_file(&target, &session).await
 }
 
-async fn serve_file(target: &str) -> HttpResponse {
+async fn serve_file(target: &str, session: &Session) -> HttpResponse {
+    let viewer = current_user(session);
+
+    if under(target, "admin") {
+        let ok = viewer
+            .as_ref()
+            .map(|u| u.permissions.at_least(Permission::Admin))
+            .unwrap_or(false);
+        if !ok {
+            return HttpResponse::Forbidden().finish();
+        }
+    }
+    if under(target, "moderation") {
+        let ok = viewer
+            .as_ref()
+            .map(|u| u.permissions.at_least(Permission::Moderator))
+            .unwrap_or(false);
+        if !ok {
+            return HttpResponse::Forbidden().finish();
+        }
+    }
+
     let Some(file) = JekyllAssets::get(target) else {
         return HttpResponse::NotFound().finish();
     };
@@ -158,12 +294,7 @@ async fn serve_file(target: &str) -> HttpResponse {
     }
 
     let html = String::from_utf8_lossy(&file.data);
-    let rendered = inject_sidebar(&html);
-    let rendered = inject_header(&rendered);
-
-    HttpResponse::Ok()
-        .content_type("text/html; charset=utf-8")
-        .body(rendered)
+    render_page(&html, viewer.as_ref())
 }
 
 fn content_type_for(path: &str) -> &'static str {
@@ -182,11 +313,15 @@ fn content_type_for(path: &str) -> &'static str {
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
+    use std::time::Duration;
+
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+
+    let db_path = concat!(env!("CARGO_MANIFEST_DIR"), "/.session.db");
 
     let pool = SqlitePoolOptions::new()
         .max_connections(5)
-        .connect("sqlite://session.db?mode=rwc")
+        .connect(&format!("sqlite://{db_path}?mode=rwc"))
         .await
         .expect("failed to open SQLite database");
 
@@ -196,10 +331,63 @@ async fn main() -> std::io::Result<()> {
         .expect("failed to run migrations");
 
     let cfg: SiteConfig = serde_yaml::from_str(CONFIG_YML).expect("invalid config.yml");
+
+    let http_client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .expect("failed to build HTTP client");
+
+    let grid_url = cfg.grid_url.clone();
+
+    let initially_available = check_grid_reachable(&http_client, &grid_url).await.is_ok();
+
+    let grid_status = GridStatus::new(initially_available);
+
+    if initially_available {
+        log::info!("ROBUST reachable at {}", grid_url);
+    } else {
+        log::warn!(
+            "ROBUST unavailable at {}. Website entering maintenance mode.",
+            grid_url
+        );
+    }
+
+    {
+        let client = http_client.clone();
+        let url = grid_url.clone();
+        let status = grid_status.clone();
+
+        actix_web::rt::spawn(async move {
+            let mut interval = actix_web::rt::time::interval(Duration::from_secs(10));
+
+            loop {
+                interval.tick().await;
+
+                let available = check_grid_reachable(&client, &url).await.is_ok();
+
+                let previous = status.is_available();
+
+                if available != previous {
+                    if available {
+                        log::info!("OpenSim is reachable again. Website restored.");
+                    } else {
+                        log::warn!(
+                            "OpenSim became unreachable. Website entering maintenance mode."
+                        );
+                    }
+                }
+
+                status.set_available(available);
+            }
+        });
+    }
+
     let site_config = web::Data::new(cfg);
 
     let secret_string = SESSION_KEY.trim().to_string();
     let session_key = Key::from(secret_string.as_bytes());
+
+    let api_key = web::Data::new(INTERNAL_API_KEY.trim().to_string());
     let token_key = web::Data::new(secret_string);
 
     HttpServer::new(move || {
@@ -207,16 +395,24 @@ async fn main() -> std::io::Result<()> {
             .app_data(site_config.clone())
             .app_data(token_key.clone())
             .app_data(web::Data::new(pool.clone()))
+            .app_data(api_key.clone())
+            .app_data(web::Data::new(http_client.clone()))
+            .app_data(web::Data::new(grid_url.clone()))
+            .app_data(web::Data::new(grid_status.clone()))
+            // prevents requests when the grid is not up
+            .wrap(from_fn(grid_guard))
             .wrap(
                 SessionMiddleware::builder(CookieSessionStore::default(), session_key.clone())
                     .cookie_secure(false)
                     .cookie_http_only(true)
                     .build(),
             )
-            .route("/login", web::post().to(login))
-            .route("/signup", web::post().to(signup))
-            .route("/confirm", web::get().to(confirm))
-            .route("/set_password", web::post().to(set_password))
+            .configure(routes::password::configure)
+            .configure(routes::registration::configure)
+            .configure(routes::account::configure)
+            .configure(routes::login::configure)
+            .configure(routes::moderation::configure)
+            .route("/health", web::get().to(health))
             .route("/", web::get().to(serve_index))
             .route("/{path:.*}", web::get().to(serve_page))
     })
@@ -225,249 +421,55 @@ async fn main() -> std::io::Result<()> {
     .await
 }
 
-async fn login(form: Form<LoginForm>, session: Session) -> HttpResponse {
-    if form.first_name.is_empty() || form.password.is_empty() {
-        return redirect_with_error("/login", "missing_credentials");
-    }
+async fn check_grid_reachable(client: &reqwest::Client, grid_url: &str) -> Result<(), String> {
+    let url = format!("{}/accounts", grid_url.trim_end_matches('/'));
 
-    let user = UserSession {
-        first_name: form.first_name.clone(),
-        last_name: form.last_name.clone(),
-        logged_in: true,
-        verified: false,
-        permissions: Permission::User,
-    };
-
-    if session.insert("user", &user).is_err() {
-        return redirect_with_error("/login", "session_error");
-    }
-
-    HttpResponse::SeeOther()
-        .insert_header(("Location", "/"))
-        .finish()
+    client
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("ROBUST at {} is unreachable: {}", grid_url, e))
 }
 
-async fn signup(
-    form: Form<SignupForm>,
-    cfg: web::Data<SiteConfig>,
-    token_key: web::Data<String>,
-    pool: web::Data<SqlitePool>,
-) -> HttpResponse {
-    if !is_valid_email(&form.email) {
-        return redirect_with_error("/signup", "invalid_email_format");
-    }
-    if form.first_name.trim().is_empty() || form.last_name.trim().is_empty() {
-        return redirect_with_error("/signup", "missing_credentials");
-    }
-
-    match find_by_email(&pool, &form.email).await {
-        Ok(Some(existing)) if existing.verified => {
-            log::info!("signup: duplicate verified email {}", form.email);
-            return HttpResponse::SeeOther()
-                .insert_header(("Location", "/signup?status=check_email"))
-                .finish();
-        }
-        Ok(Some(_)) => {
-            if let Err(e) = sqlx::query("DELETE FROM users WHERE email = ?")
-                .bind(&form.email)
-                .execute(pool.get_ref())
-                .await
-            {
-                log::error!("signup: delete stale row failed: {e}");
-                return redirect_with_error("/signup", "db_error");
-            }
-        }
-        Ok(None) => {}
+async fn health(
+    client: web::Data<reqwest::Client>,
+    grid_url: web::Data<String>,
+) -> actix_web::HttpResponse {
+    let url = format!("{}/accounts", grid_url.as_str());
+    match client.get(&url).send().await {
+        Ok(_) => actix_web::HttpResponse::Ok().body("ok"),
         Err(e) => {
-            log::error!("signup: db lookup failed: {e}");
-            return redirect_with_error("/signup", "db_error");
+            log::error!("health: ROBUST unreachable: {e}");
+            actix_web::HttpResponse::ServiceUnavailable().body("grid unreachable")
         }
     }
+}
 
-    let secret = token_key.get_ref().clone();
-    let token = match generate_token_with_expiration(form.email.clone(), secret, 3600) {
-        Ok(t) => t,
-        Err(e) => {
-            log::error!("signup: token generation failed: {e}");
-            return redirect_with_error("/signup", "token_generation_failed");
-        }
-    };
+async fn grid_guard(
+    req: ServiceRequest,
+    next: Next<impl MessageBody + 'static>,
+) -> Result<ServiceResponse<BoxBody>, Error> {
+    use actix_web::http::header;
 
-    if let Err(e) = sqlx::query(
-        r#"
-        INSERT INTO users (first_name, last_name, email, password_hash, verification_token, verified)
-        VALUES (?, ?, ?, NULL, ?, 0)
-        "#,
-    )
-    .bind(&form.first_name)
-    .bind(&form.last_name)
-    .bind(&form.email)
-    .bind(&token)
-    .execute(pool.get_ref())
-    .await
-    {
-        log::error!("signup: insert failed: {e}");
-        return redirect_with_error("/signup", "db_error");
-    }
+    let available = req
+        .app_data::<web::Data<GridStatus>>()
+        .map(|s| s.is_available())
+        .unwrap_or(false);
 
-    let confirmation_url = format!(
-        "{}/confirm?token={}",
-        cfg.base_url.trim_end_matches('/'),
-        token
+    let allowed = matches!(
+        req.path(),
+        "/health" | "/grid_unavailable" | "/grid_unavailable/"
     );
 
-    if let Err(e) =
-        send_challenge_email(&cfg, &form.email, &form.first_name, &confirmation_url).await
-    {
-        log::error!("signup: email send failed: {e}");
-        let _ = sqlx::query("DELETE FROM users WHERE email = ?")
-            .bind(&form.email)
-            .execute(pool.get_ref())
-            .await;
-        return redirect_with_error("/signup", "email_send_failed");
-    }
-
-    HttpResponse::SeeOther()
-        .insert_header(("Location", "/signup?status=check_email"))
-        .finish()
-}
-
-#[derive(Deserialize)]
-struct ConfirmQuery {
-    token: String,
-}
-
-async fn confirm(
-    query: web::Query<ConfirmQuery>,
-    pool: web::Data<SqlitePool>,
-    token_key: web::Data<String>,
-) -> HttpResponse {
-    let secret = token_key.get_ref().clone();
-
-    match validate_token(query.token.clone(), secret) {
-        Ok(_email) => {
-            let user = match find_by_token(&pool, &query.token).await {
-                Ok(Some(u)) => u,
-                Ok(None) => {
-                    log::warn!("confirm: token valid but no row matches");
-                    return redirect_with_error("/signup", "invalid_or_expired_token");
-                }
-                Err(e) => {
-                    log::error!("confirm: db lookup failed: {e}");
-                    return redirect_with_error("/signup", "db_error");
-                }
-            };
-
-            if user.verified {
-                return HttpResponse::SeeOther()
-                    .insert_header(("Location", "/login"))
-                    .finish();
-            }
-
-            HttpResponse::SeeOther()
-                .insert_header(("Location", format!("/set_password?token={}", query.token)))
-                .finish()
-        }
-        Err(e) => {
-            log::warn!("confirm: token validation failed: {e}");
-            redirect_with_error("/signup", "invalid_or_expired_token")
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct SetPasswordForm {
-    token: String,
-    password: String,
-    password_confirm: String,
-}
-
-async fn set_password(
-    form: Form<SetPasswordForm>,
-    session: Session,
-    pool: web::Data<SqlitePool>,
-    token_key: web::Data<String>,
-) -> HttpResponse {
-    if form.password.len() < 8 {
-        return redirect_with_error(
-            &format!("/set_password?token={}", form.token),
-            "password_too_short",
-        );
-    }
-    if form.password != form.password_confirm {
-        return redirect_with_error(
-            &format!("/set_password?token={}", form.token),
-            "passwords_dont_match",
-        );
-    }
-
-    let secret = token_key.get_ref().clone();
-    if validate_token(form.token.clone(), secret).is_err() {
-        return redirect_with_error("/signup", "invalid_or_expired_token");
-    }
-
-    let user = match find_by_token(&pool, &form.token).await {
-        Ok(Some(u)) => u,
-        Ok(None) => {
-            return redirect_with_error("/signup", "invalid_or_expired_token");
-        }
-        Err(e) => {
-            log::error!("set_password: lookup failed: {e}");
-            return redirect_with_error("/signup", "db_error");
-        }
-    };
-
-    if user.verified {
-        return HttpResponse::SeeOther()
-            .insert_header(("Location", "/login"))
+    if !available && !allowed {
+        let response = HttpResponse::SeeOther()
+            .insert_header((header::LOCATION, "/grid_unavailable"))
             .finish();
+        return Ok(req.into_response(response));
     }
 
-    let password_hash = match hash_password(&form.password) {
-        Ok(h) => h,
-        Err(e) => {
-            log::error!("set_password: hashing failed: {e}");
-            return redirect_with_error("/signup", "server_error");
-        }
-    };
-
-    if let Err(e) = sqlx::query(
-        r#"
-        UPDATE users
-        SET password_hash = ?,
-            verified = 1,
-            verified_at = datetime('now'),
-            verification_token = NULL
-        WHERE id = ?
-        "#,
-    )
-    .bind(&password_hash)
-    .bind(user.id)
-    .execute(pool.get_ref())
-    .await
-    {
-        log::error!("set_password: update failed: {e}");
-        return redirect_with_error("/signup", "db_error");
-    }
-
-    let session_user = UserSession {
-        first_name: user.first_name,
-        last_name: user.last_name,
-        logged_in: true,
-        verified: true,
-        permissions: Permission::User,
-    };
-    if session.insert("user", &session_user).is_err() {
-        return redirect_with_error("/login", "session_error");
-    }
-
-    HttpResponse::SeeOther()
-        .insert_header(("Location", "/"))
-        .finish()
-}
-
-fn redirect_with_error(path: &str, code: &str) -> HttpResponse {
-    HttpResponse::SeeOther()
-        .insert_header(("Location", format!("{}?error={}", path, code)))
-        .finish()
+    let res = next.call(req).await?;
+    Ok(res.map_into_boxed_body())
 }

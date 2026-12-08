@@ -1,0 +1,31 @@
+<div class="row-actions">
+  <form method="post" action="/moderation/users/role" class="inline-role">
+    <input type="hidden" name="user_id" vaue="__USER_ID__">
+    <label>Role:
+      <select name="role" class="role-select">
+        <option value="0"  __ROLE_ADMIN_SEL__>Admin</option>
+        <option value="5"  __ROLE_MOD_SEL__>Moderator</option>
+        <option value="99" __ROLE_USER_SEL__>User</option>
+      </select>
+    </label>
+    <button type="submit" class="btn-mini">Save</button>
+  </form>
+
+  <form method="post" action="/moderation/users/reset_password" class="inline-action">
+    <input type="hidden" name="user_id" value="__USER_ID__">
+    <button type="submit" class="btn-mini">Reset Password</button>
+  </form>
+
+  <form method="post" action="/moderation/users/disable_login" class="inline-action"
+        __LOGIN_CONFIRM__>
+    <input type="hidden" name="user_id" value="__USER_ID__">
+    <input type="hidden" name="enabled" value="__ENABLED_TOGGLE__">
+    <button type="submit" class="btn-mini __ENABLED_CLASS__">__ENABLED_LABEL__</button>
+  </form>
+
+  <form method="post" action="/moderation/users/delete" class="inline-action"
+        onsubmit="return confirm('Delete __USER_NAME__ permanently?');">
+    <input type="hidden" name="user_id" value="__USER_ID__">
+    <button type="submit" class="btn-mini danger">Delete</button>
+  </form>
+</div>

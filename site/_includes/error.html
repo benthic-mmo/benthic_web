@@ -46,7 +46,8 @@
       server_config_error: "Server configuration error. Contact your admin.",
       token_generation_failed: "Failed to generate token. Contact your admin.",
       email_send_failed: "Failed to send challenge email. Contact your admin.",
-    
+      username_taken: "That name is already registered. Please choose another one.", 
+
       // database
       db_error: "A database error occurred. Please try again.",
     
@@ -55,7 +56,18 @@
       password_too_short: "Password must be at least 8 characters.",
       passwords_dont_match: "Passwords do not match.",
       server_error: "Something went wrong. Please try again.",
-    };
+      user_not_verified: "Your email is not verified. Resending a challenge email to reactivate your account.",
+    
+      email_taken: "The requested email is already taken by another user. Please pick a different email.",
+      invalid_email_format: "Invalid email format",
+
+      forbidden: "Action is fobidden",
+      not_found: "Not found",
+      signups_closed: "Signups for this server are closed",
+      role_unchanged: "User role not changed",
+      bad_request: "Bad request",
+      account_disabled: "This account has been disabled by a moderator. Please contact the admin."
+};
 
     const params = new URLSearchParams(window.location.search);
     const code = params.get("error");

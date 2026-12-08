@@ -1,0 +1,81 @@
+---
+layout: default
+title: Main
+---
+<div class="delete-account-page">
+<div class="bubble">
+<h1>Delete Account</h1>
+  <div class="bubble surface-elevated wavy delete-account-form">
+    <div class="bubble contrast on-contrast info-bubble">
+          <h3>Are you sure you want to delete your account? Doing this will remove your avatar from the grid PERMANENTLY!</h3>
+    </div>
+    <form method="POST" action="/delete_account">
+      <div class="field">
+        <label for="password">Password:</label>
+        <input type="password" id="password" name="password">
+      </div>
+      <button type="submit" id="submitButton">Submit</button>
+    </form>
+  </div>
+</div>
+</div>
+<style>
+  .delete-account-form button {
+    min-width: 75%;
+    align-self: center;
+  }
+  .delete-account-page > .bubble {
+    width: 100%;
+    max-width: 800px;
+  }
+  .delete-account-page {
+    display: flex;
+    justify-content: center;
+  }
+  .delete-account-page > .bubble > h1 {
+    font-size: 3rem;
+    letter-spacing: -0.01em;
+    text-align: center;
+  }
+  .delete-account-form {
+    padding: 2rem;
+  }
+  .delete-account-form form {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    margin-top: 6rem;
+  .}
+  .delete-account-form .field {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .delete-account-form label {
+    font-size: 1.5rem;
+    font-weight: bold;
+    color: {{ site.data.settings.colors.tertiary }};
+    flex: 0 0 200px;
+  }
+  .delete-account-form input {
+    flex: 1;
+    padding: 0.7rem 0.9rem;
+    font: inherit;
+    font-size: 0.95rem;
+border: 3px solid {{ site.data.settings.colors.primary_lighter }};
+    border-radius: 12px;
+    outline: none;
+    transition: border-color .15s, box-shadow .15s, background .15s;
+  }
+@media (max-width: 600px) {
+  .delete-account-form .field {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.35rem;
+  }
+  .delete-account-form label {
+    flex: 0 0 auto;
+  }
+}
+</style>

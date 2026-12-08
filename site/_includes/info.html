@@ -1,6 +1,6 @@
-<div id="success-overlay" class="success-overlay" role="status" aria-live="polite"></div>
+<div id="info-overlay" class="info-overlay" role="status" aria-live="polite"></div>
 <style>
-  .success-overlay {
+  .info-overlay {
     position: fixed;
     top: 5.5rem;
     right: 1.5rem;
@@ -14,15 +14,15 @@
     pointer-events: none;
   }
 
-  .success-overlay.visible {
+  .info-overlay.visible {
     display: block;
   }
 
-  .success-overlay.fade-out {
+  .info-overlay.fade-out {
     opacity: 0;
   }
 
-  .success-overlay .success-card {
+  .info-overlay .success-card {
     padding: 1rem 1.4rem;
     border-radius: 14px;
     background: #e6f6ec;
@@ -37,19 +37,24 @@
   (function () {
     const MESSAGES = {
       check_email: "Check your email for a confirmation link.",
+      already_registered: "That email already has an account. Check your email for a link, or log in with your password.",
       confirmed: "Email confirmed. Please log in.",
-      password_set: "Password set. Welcome!",
+      password_updated: "Password successfully updated.",
       logged_out: "You've been logged out.",
+      email_updated: "Email successfully updated",
+      name_updated: "Name successfully updated",
+      account_request_received: "Request for an account has been received. An admin has been notified.",
+      
     };
 
     const params = new URLSearchParams(window.location.search);
-    const code = params.get("status");
+    const code = params.get("info");
     if (!code) return;
 
-    const overlay = document.getElementById("success-overlay");
+    const overlay = document.getElementById("info-overlay");
     if (!overlay) return;
 
-    const message = MESSAGES[code] || "Success!";
+    const message = MESSAGES[code] || "Something happened.";
 
     overlay.innerHTML = `<div class="success-card">${message}</div>`;
     overlay.classList.add("visible");
@@ -59,7 +64,7 @@
       setTimeout(() => {
         overlay.remove();
         const url = new URL(window.location.href);
-        url.searchParams.delete("status");
+        url.searchParams.delete("info");
         window.history.replaceState({}, "", url);
       }, 1200);
     }, 2500);

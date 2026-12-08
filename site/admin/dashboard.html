@@ -1,0 +1,195 @@
+---
+layout: default
+title: Main
+---
+<div class="bubble bubble--max">
+  <h1>Admin Dashboard</h1>
+  <div class="bubble surface-elevated wavy admin-panels">
+    This is the admin dashboard
+  </div>
+</div>
+
+<style>
+  .bubble--max {
+    max-width: 1000px;
+    width: 100%;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .admin-panels {
+    display: grid;
+    gap: 1.5rem;
+    padding: 5rem 1.5rem 1.5rem;
+  }
+
+  .admin-panel h2 {
+    margin: 0 0 1rem;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: {{ site.data.settings.colors.tertiary }};
+  }
+
+  .admin-panel h2 .count {
+    font-weight: 400;
+    opacity: 0.6;
+    font-size: 0.9rem;
+  }
+
+  /* Column header + summary share one grid */
+  .admin-table-head,
+  .row-summary {
+    display: grid;
+    grid-template-columns: 2fr 3fr 1fr 1.6fr 1.4rem;
+    gap: 0.75rem;
+    align-items: center;
+  }
+
+  .admin-table-head {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    opacity: 0.7;
+    border-bottom: 2px solid {{ site.data.settings.colors.primary_lighter }};
+  }
+
+  .admin-rows { display: flex; flex-direction: column; }
+
+  .admin-row {
+    border-bottom: 1px solid {{ site.data.settings.colors.primary_lighter }};
+  }
+
+  .admin-row > summary {
+    padding: 0.6rem 0.75rem;
+    cursor: pointer;
+    list-style: none;
+    transition: background-color 0.12s ease;
+  }
+
+  .admin-row > summary::-webkit-details-marker { display: none; }
+
+  /* Disclosure chevron */
+  .admin-row > summary::before {
+    content: "▸";
+    justify-self: end;
+    grid-column: 5;
+    opacity: 0.5;
+    transition: transform 0.15s ease;
+  }
+
+  .admin-row[open] > summary::before { transform: rotate(90deg); }
+
+  .admin-row > summary:hover { background: rgba(255, 255, 255, 0.04); }
+  .admin-row[open] > summary { background: rgba(255, 255, 255, 0.06); }
+
+  .summary-name  { font-weight: 600; }
+  .summary-email { opacity: 0.8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .summary-role  { opacity: 0.75; font-size: 0.9rem; }
+
+  /* Last-login freshness */
+  .summary-login {
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .summary-login.login-fresh { color: var(--tertiary); }
+  .summary-login.login-warm  { color: var(--tertiary); opacity: 0.75; }
+  .summary-login.login-stale { color: var(--tertiary); opacity: 0.5; filter: grayscale(0.5); }
+  .summary-login.login-cold  { color: var(--tertiary); opacity: 0.3; filter: grayscale(0.85); }
+  .summary-login.login-never { color: var(--primary_lighter); font-style: italic; }
+
+  /* Pending rows have no Actions column */
+  .row-summary.is-pending {
+    grid-template-columns: 2fr 3fr 1fr 1.6fr 1.4rem;
+  }
+
+  /* Expanded body */
+  .row-body {
+    padding: 0.5rem 1.25rem 0.85rem 2rem;
+    font-size: 0.9rem;
+  }
+  .row-body p { margin: 0.3rem 0; }
+
+  .row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.6rem;
+    padding-top: 0.6rem;
+    border-top: 1px dashed {{ site.data.settings.colors.primary_lighter }};
+  }
+
+  .inline-role,
+  .inline-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin: 0;
+  }
+
+  .inline-role label { display: inline-flex; align-items: center; gap: 0.35rem; }
+
+  .role-select {
+    padding: 0.25rem 0.4rem;
+    font-size: 0.85rem;
+    border-radius: 6px;
+    border: 1px solid {{ site.data.settings.colors.primary_lighter }};
+    background: transparent;
+    color: inherit;
+  }
+
+  .btn-mini {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.3rem 0.6rem;
+    font-size: 0.82rem;
+    font-weight: 600;
+    border-radius: 6px;
+    border: 1px solid {{ site.data.settings.colors.primary_lighter }};
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+  }
+  .btn-mini:hover { background: rgba(255, 255, 255, 0.08); }
+
+  .btn-mini.danger {
+    border-color: {{ site.data.settings.colors.danger | default: '#e5484d' }};
+    color: {{ site.data.settings.colors.danger | default: '#e5484d' }};
+  }
+  .btn-mini.danger:hover { background: rgba(229, 72, 77, 0.12); }
+
+  .muted {
+    opacity: 0.55;
+    font-size: 0.8rem;
+    margin-left: 0.35rem;
+  }
+
+  /* Responsive: collapse grid to two lines per summary */
+  @media (max-width: 700px) {
+    .admin-table-head { display: none; }
+
+    .row-summary,
+    .row-summary.is-pending {
+      grid-template-columns: 1fr auto;
+      row-gap: 0.2rem;
+    }
+
+    .summary-name  { grid-column: 1 / 2; }
+    .summary-email { grid-column: 1 / 2; grid-row: 2; opacity: 0.7; }
+    .summary-role  { grid-column: 2; grid-row: 1; justify-self: end; opacity: 0.6; }
+    .summary-login { grid-column: 2; grid-row: 2; justify-self: end; text-align: right; }
+
+    .admin-row > summary::before {
+      grid-column: 2;
+      grid-row: 3;
+      justify-self: end;
+      margin-top: 0.25rem;
+    }
+
+    .row-body { padding-left: 1rem; }
+  }
+</style>

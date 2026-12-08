@@ -1,0 +1,45 @@
+---
+layout: email
+permalink: /emails/user_access_request.html
+---
+<div class="email-content">
+  <h3>Hello __FIRST_NAME__!</h3>
+  <p>
+    A new user has requested an account on __GRID_NAME__.
+    Please review their request in the
+    <a href="__BASE_URL__/moderation/users">
+      user moderation interface
+    </a>.
+  </p>
+  <div class="bubble contrast on-contrast">
+    <div class="request-details">
+      <h4>Access Request Details</h4>
+      <p>
+        <strong>Name:</strong> __REQUEST_FIRST_NAME__ __REQUEST_LAST_NAME__
+      </p>
+      <p>
+        <strong>Email:</strong>
+        <a href="mailto:__REQUEST_EMAIL__">__REQUEST_EMAIL__</a>
+      </p>
+      <p><strong>Reason for requesting access:</strong></p>
+      <p>__REQUEST_REASON__</p>
+    </div>
+  </div>
+</div>
+<style>
+<style>
+  .email_content { text-align: center; }
+  .email_content .email-button,
+  .email_content .email-button:visited,
+  .email_content .email-button:hover,
+  .email_content .email-button:focus {
+    display: inline-block;
+    background-color: {{ site.data.config.colors.tertiary }};
+    color: {{ site.data.config.colors.base }};
+    padding: 0.9rem 5rem;
+    border-radius: 12px;
+    font-weight: 600;
+    font-size: 1.1rem;
+    text-decoration: none;
+  }
+</style>

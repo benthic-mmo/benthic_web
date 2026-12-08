@@ -3,4 +3,5 @@ site/_data/settings.yml
 site/_site
 site/vendor
 .session_key.txt
-session.db
+.session.db
+config.yaml 
