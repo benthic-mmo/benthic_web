@@ -124,7 +124,7 @@ pub async fn admin_users(
             ),
         );
 
-    render_page(&html, Some(&actor.0))
+    render_page(&html, Some(&actor.0), cfg)
 }
 
 fn render_user_row(u: &db::AdminUserRow, viewer: &UserSession, now: i64) -> String {

@@ -483,6 +483,37 @@
     box-shadow: 0 0 0 4px {{ site.data.settings.colors.primary_gradient_1 }};
   }
 
+  select {
+    min-height: 56px;
+    padding: 1rem 1.4rem;
+    font: inherit;
+    font-size: 1.1rem;
+    font-weight: 500;
+    border-radius: 20px;
+    border: 3px solid {{ site.data.settings.colors.primary_lighter }};
+    background: {{ site.data.settings.colors.white }};
+    color: {{ site.data.settings.colors.base }};
+    box-sizing: border-box;
+    cursor: pointer;
+    color-scheme: light;
+    outline: none;
+    transition: border-color .15s, box-shadow .15s, background .15s;
+  }
+  
+  select:hover {
+    border-color: {{ site.data.settings.colors.primary_desaturated }};
+  }
+  
+  select:focus {
+    border-color: {{ site.data.settings.colors.primary }};
+    box-shadow: 0 0 0 4px {{ site.data.settings.colors.primary_gradient_1 }};
+  }
+  
+  select option {
+    background: {{ site.data.settings.colors.white }};
+    color: {{ site.data.settings.colors.base }};
+  }
+
   /* ============================================================
      RESPONSIVE
      ============================================================ */

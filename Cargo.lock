@@ -502,6 +502,7 @@ dependencies = [
  "actix-session",
  "actix-web",
  "actix-web-rust-embed-responder",
+ "anyhow",
  "argon2 0.6.0",
  "chrono",
  "confirm-email",

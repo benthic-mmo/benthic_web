@@ -2,7 +2,9 @@ mod db;
 mod grid;
 mod grid_status;
 mod notices;
+mod plugins;
 mod routes;
+mod sim_management;
 
 use actix_governor::{Governor, GovernorConfigBuilder};
 use actix_session::{Session, SessionMiddleware, storage::CookieSessionStore};
@@ -18,13 +20,19 @@ use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::SqlitePoolOptions;
 
-use crate::grid_status::GridStatus;
+use crate::{
+    grid_status::GridStatus,
+    sim_management::{
+        plugins::plugin_manager,
+        start_sim::{initialize_ini, initialize_opensim},
+    },
+};
 
 fn default_smtp_port() -> u16 {
     587
 }
 
-use std::borrow::Cow;
+use std::{borrow::Cow, path::PathBuf};
 
 #[derive(Debug, Clone)]
 pub(crate) enum RedirectTarget {
@@ -33,7 +41,6 @@ pub(crate) enum RedirectTarget {
     AccountEmail,
     AccountPassword,
     AccountDelete,
-    AccountName,
     Login,
     Signup,
     Confirm,
@@ -62,7 +69,6 @@ impl RedirectTarget {
             Self::AccountEmail => Cow::Borrowed("/account/email"),
             Self::AccountPassword => Cow::Borrowed("/account/password"),
             Self::AccountDelete => Cow::Borrowed("/account/delete"),
-            Self::AccountName => Cow::Borrowed("/account/name"),
             Self::Login => Cow::Borrowed("/login"),
             Self::Signup => Cow::Borrowed("/signup"),
             Self::Confirm => Cow::Borrowed("/confirm"),
@@ -119,11 +125,37 @@ pub struct SiteConfig {
     pub grid_name: String,
     pub base_url: String,
     pub grid_url: String,
+    pub opensim_bin_path: PathBuf,
+    pub opensim_database_path: PathBuf,
     #[serde(default)]
     pub admin_email: Option<String>,
     pub email: EmailConfig,
     pub logo_email: String,
     pub signups_allowed: SignupStatus,
+    pub plugins: Plugins,
+    pub enable_ini_editing: bool,
+    pub plugins_repo: String,
+    pub manage_sim: bool,
+    pub db: SimDatabase,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SimDatabase {
+    url: String,
+    port: i32,
+    username: String,
+    password: String,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct Plugins {
+    bans: Bans,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct Bans {
+    enabled: bool,
+    db_path: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -142,7 +174,6 @@ impl Permission {
         }
     }
 
-    /// "This tier or above" — lower number = more privileged.
     pub fn at_least(self, min: Permission) -> bool {
         (self as i64) <= (min as i64)
     }
@@ -196,7 +227,7 @@ fn strip_between(html: &str, start: &str, end: &str) -> String {
     out
 }
 
-fn render_sidebar(viewer: Option<&UserSession>) -> String {
+fn render_sidebar(viewer: Option<&UserSession>, config: web::Data<SiteConfig>) -> String {
     let mut s = SIDEBAR_USER.to_string();
     let is_mod_or_above = viewer
         .map(|u| u.permissions.at_least(Permission::Moderator))
@@ -217,6 +248,13 @@ fn render_sidebar(viewer: Option<&UserSession>) -> String {
             .replace("<!-- ADMIN_END -->", "");
     } else {
         s = strip_between(&s, "<!-- ADMIN_START -->", "<!-- ADMIN_END -->");
+    }
+    if config.plugins.bans.enabled {
+        s = s
+            .replace("<!-- PLUGIN_BANS_START -->", "")
+            .replace("<!-- PLUGIN_BANS_END -->", "")
+    } else {
+        s = strip_between(&s, "<!-- PLUGIN_BANS_START -->", "<!-- PLUGIN_BANS_END -->")
     }
     if let Some(u) = viewer {
         s = s
@@ -256,12 +294,16 @@ fn render_header(viewer: Option<&UserSession>) -> String {
     s
 }
 
-fn inject_sidebar(html: &str, viewer: Option<&UserSession>) -> String {
+fn inject_sidebar(
+    html: &str,
+    viewer: Option<&UserSession>,
+    config: web::Data<SiteConfig>,
+) -> String {
     let Some(idx) = html.find(SIDEBAR_MARKER) else {
         return html.to_string();
     };
     let fragment = match viewer {
-        Some(_) => render_sidebar(viewer),
+        Some(_) => render_sidebar(viewer, config),
         None => SIDEBAR_GUEST.to_string(),
     };
     let mut out = String::with_capacity(html.len() + fragment.len());
@@ -286,8 +328,12 @@ fn inject_header(html: &str, viewer: Option<&UserSession>) -> String {
     out
 }
 
-pub(crate) fn render_page(content: &str, viewer: Option<&UserSession>) -> HttpResponse {
-    let html = inject_sidebar(content, viewer);
+pub(crate) fn render_page(
+    content: &str,
+    viewer: Option<&UserSession>,
+    config: web::Data<SiteConfig>,
+) -> HttpResponse {
+    let html = inject_sidebar(content, viewer, config);
     let html = inject_header(&html, viewer);
     HttpResponse::Ok()
         .content_type("text/html; charset=utf-8")
@@ -299,21 +345,29 @@ fn under(path: &str, prefix: &str) -> bool {
     first.eq_ignore_ascii_case(prefix)
 }
 
-async fn serve_index(session: Session) -> HttpResponse {
-    serve_file("index.html", &session).await
+async fn serve_index(session: Session, config: web::Data<SiteConfig>) -> HttpResponse {
+    serve_file("index.html", &session, config).await
 }
 
-async fn serve_page(path: Path<String>, session: Session) -> HttpResponse {
+async fn serve_page(
+    path: Path<String>,
+    session: Session,
+    config: web::Data<SiteConfig>,
+) -> HttpResponse {
     let mut target = path.into_inner();
     if target.is_empty() || target.ends_with('/') {
         target.push_str("index.html");
     } else if !target.contains('.') {
         target.push_str("/index.html");
     }
-    serve_file(&target, &session).await
+    serve_file(&target, &session, config).await
 }
 
-async fn serve_file(target: &str, session: &Session) -> HttpResponse {
+async fn serve_file(
+    target: &str,
+    session: &Session,
+    config: web::Data<SiteConfig>,
+) -> HttpResponse {
     let viewer = current_user(session);
 
     if under(target, "admin") {
@@ -334,6 +388,15 @@ async fn serve_file(target: &str, session: &Session) -> HttpResponse {
             return HttpResponse::Forbidden().finish();
         }
     }
+    if under(target, "bans") {
+        let ok = viewer
+            .as_ref()
+            .map(|u| u.permissions.at_least(Permission::Moderator))
+            .unwrap_or(false);
+        if !ok {
+            return HttpResponse::Forbidden().finish();
+        }
+    }
 
     let Some(file) = JekyllAssets::get(target) else {
         return HttpResponse::NotFound().finish();
@@ -346,7 +409,7 @@ async fn serve_file(target: &str, session: &Session) -> HttpResponse {
     }
 
     let html = String::from_utf8_lossy(&file.data);
-    render_page(&html, viewer.as_ref())
+    render_page(&html, viewer.as_ref(), config)
 }
 
 fn content_type_for(path: &str) -> &'static str {
@@ -383,6 +446,34 @@ async fn main() -> std::io::Result<()> {
         .expect("failed to run migrations");
 
     let cfg: SiteConfig = serde_yaml::from_str(CONFIG_YML).expect("invalid config.yml");
+
+    if cfg.manage_sim
+        && cfg.enable_ini_editing
+        && let Err(e) = initialize_ini(&cfg.opensim_bin_path, &cfg.grid_url)
+    {
+        log::error!("OpenSim and Robust failed to launch: {e}")
+    };
+
+    if cfg.enable_ini_editing
+        && let Err(e) = plugin_manager(
+            cfg.plugins.clone(),
+            cfg.opensim_bin_path.clone(),
+            cfg.plugins_repo.clone(),
+        )
+    {
+        log::error!("OpenSim plugin initialization failed: {e:#}");
+        std::process::exit(1);
+    }
+    if cfg.manage_sim
+        && let Err(e) = initialize_opensim(
+            &cfg.opensim_bin_path.clone(),
+            &cfg.opensim_database_path.clone(),
+            Some(&cfg.db),
+        )
+    {
+        log::error!("OpenSim process initialization failed: {e:#}");
+        std::process::exit(1);
+    }
 
     let http_client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
@@ -448,7 +539,7 @@ async fn main() -> std::io::Result<()> {
         .expect("invalid governor config");
 
     HttpServer::new(move || {
-        App::new()
+        let mut app = App::new()
             .app_data(site_config.clone())
             .app_data(token_key.clone())
             .app_data(web::Data::new(pool.clone()))
@@ -457,7 +548,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(grid_status.clone()))
             .wrap(Governor::new(&governor_conf))
             // prevents requests when the grid is not up
-            //.wrap(from_fn(grid_guard))
+            .wrap(from_fn(grid_guard))
             .wrap(
                 SessionMiddleware::builder(CookieSessionStore::default(), session_key.clone())
                     .cookie_secure(false)
@@ -468,8 +559,15 @@ async fn main() -> std::io::Result<()> {
             .configure(routes::registration::configure)
             .configure(routes::account::configure)
             .configure(routes::login::configure)
-            .configure(routes::moderation::configure)
-            .route("/health", web::get().to(health))
+            .configure(routes::moderation::configure);
+        if site_config.plugins.bans.enabled {
+            let db_path = site_config
+                .opensim_bin_path
+                .join(&site_config.plugins.bans.db_path);
+            app = app.configure(plugins::bans::configure(db_path));
+        }
+
+        app.route("/health", web::get().to(health))
             .route("/", web::get().to(serve_index))
             .route("/{path:.*}", web::get().to(serve_page))
     })

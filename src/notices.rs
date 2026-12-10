@@ -77,8 +77,6 @@ macro_rules! info_table {
     };
 }
 
-pub(crate) use error_table;
-pub(crate) use info_table;
 
 use crate::RedirectTarget;
 
