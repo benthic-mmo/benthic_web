@@ -1,5 +1,5 @@
 use crate::db::{self, UserRow};
-use crate::{Permission, UserSession};
+use crate::{Permission, RedirectTarget, UserSession};
 use actix_session::SessionExt;
 use actix_web::HttpResponse;
 use actix_web::http::header;
@@ -85,7 +85,7 @@ impl FromRequest for RequireModerator {
             None => ready(Err(actix_web::error::InternalError::from_response(
                 "login required",
                 HttpResponse::Found()
-                    .append_header((header::LOCATION, "/login"))
+                    .append_header((header::LOCATION, RedirectTarget::Login.path().into_owned()))
                     .finish(),
             )
             .into())),

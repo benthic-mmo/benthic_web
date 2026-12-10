@@ -29,6 +29,8 @@ argon2 = "0.6.0"
 chrono = "0.4.45"
 html-escape = "0.3.1"
 uuid = { version = "1.29.3", features = ["v4"] }
+actix-governor = "0.10.0"
+thiserror = "2.0.21"
 
 [build-dependencies]
 serde = {version = "1.0.229", features = ["derive"]}

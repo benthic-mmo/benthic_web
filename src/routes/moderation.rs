@@ -5,30 +5,27 @@ use serde::Deserialize;
 use sqlx::SqlitePool;
 
 use crate::{
-    Permission, SignupStatus, SiteConfig, UserSession,
+    Permission, RedirectTarget, SignupStatus, SiteConfig, UserSession,
     db::{self, get_grid_principal_id},
-    grid::accounts::{opensim_delete_account, opensim_disable_account, opensim_enable_account},
+    grid::accounts::{opensim_disable_account, opensim_enable_account},
+    notices::{
+        AppError::{
+            BadRequest, DbError, FailedToDeleteSimAccount, FailedToEnableSimAccount, Forbidden,
+            NotFound, RoleUnchanged, ServerError,
+        },
+        AppInfo::{
+            AlreadyVerified, ApprovalSent, LoginAlreadyDisabled, LoginAlreadyEnabled,
+            LoginDisabled, LoginEnabled, ResetLinkSet, RoleUpdated, UserDeleted,
+            UserMarkedForDeletion,
+        },
+        redirect_with_error, redirect_with_info,
+    },
     render_page,
     routes::{
         auth::RequireModerator,
         email::{
             ChallengeEmailType::{Confirmation, PasswordReset},
             send_challenge_email,
-        },
-        errors::{
-            AppError::{
-                BadRequest, DbError, FailedToDeleteSimAccount, FailedToEnableSimAccount, Forbidden,
-                NotFound, RoleUnchanged, ServerError,
-            },
-            redirect_with_error,
-        },
-        info::{
-            AppInfo::{
-                AlreadyVerified, ApprovalSent, LoginAlreadyDisabled, LoginAlreadyEnabled,
-                LoginDisabled, LoginEnabled, ResetLinkSet, RoleUpdated, UserDeleted,
-                UserMarkedForDeletion,
-            },
-            redirect_with_info,
         },
     },
 };
@@ -74,7 +71,7 @@ pub async fn admin_users(
     let users_page = match db::list_users_page(pool.get_ref(), q.page.max(1), PER_PAGE).await {
         Ok(p) => p,
         Err(e) => {
-            log::error!("admin_users: users query failed: {e}");
+            error!("admin_users: users query failed: {e}");
             return HttpResponse::InternalServerError().body("could not load users");
         }
     };
@@ -83,7 +80,7 @@ pub async fn admin_users(
         match db::list_pending_for_admin(pool.get_ref()).await {
             Ok(p) => p,
             Err(e) => {
-                log::error!("admin_users: pending query failed: {e}");
+                error!("admin_users: pending query failed: {e}");
                 Vec::new()
             }
         }
@@ -219,9 +216,7 @@ fn render_pending_row(u: &db::AdminUserRow, viewer: &UserSession) -> String {
     let can_act = can_moderate(viewer, u.role, u.id);
 
     let approve_hidden = if can_act && !u.approved { "" } else { "hidden" };
-
     let reject_hidden = if can_act { "" } else { "hidden" };
-
     let approved_label_hidden = if u.approved { "" } else { "hidden" };
 
     PENDING_ROW_TPL
@@ -321,6 +316,7 @@ fn can_moderate(actor: &UserSession, target_role: i64, target_id: i64) -> bool {
 pub struct TargetUserForm {
     pub user_id: i64,
 }
+
 pub async fn mod_delete_user(
     actor: RequireModerator,
     form: web::Form<TargetUserForm>,
@@ -330,33 +326,39 @@ pub async fn mod_delete_user(
 ) -> HttpResponse {
     let target = match db::find_by_id(pool.get_ref(), form.user_id).await {
         Ok(Some(u)) => u,
-        Ok(None) => return redirect_with_error("/moderation/users", NotFound, None),
-        Err(e) => return redirect_with_error("/moderation/users", DbError, Some(&e)),
+        Ok(None) => return redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
+        Err(e) => {
+            error!(
+                "mod_delete_user: find_by_id failed for {}: {e}",
+                form.user_id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
     };
 
     if !can_moderate(&actor.0, target.role, target.id) {
-        return redirect_with_error("/moderation/users", Forbidden, None);
+        return redirect_with_error(RedirectTarget::ModerationUsers, Forbidden);
     }
 
-    let principal_id = match get_grid_principal_id(&pool, target.id).await {
-        Ok(id) => id,
+    let principal_id = match get_grid_principal_id(pool.get_ref(), target.id).await {
+        Ok(Some(pid)) => Some(pid),
+        Ok(None) => None,
         Err(e) => {
             error!(
-                "Failed to retrieve grid principal ID for user {}: {}",
-                target.id, e
+                "mod_delete_user: grid principal lookup failed for {}: {e}",
+                target.id
             );
-            return redirect_with_error("/moderation/users", DbError, Some(&e));
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
         }
     };
 
     if principal_id.is_some() {
         if let Err(e) = opensim_disable_account(&client, &pool, &config, target.id).await {
             error!(
-                "Failed to disable OpenSimulator account for website user {}: {}",
-                target.id, e
+                "mod_delete_user: OpenSim disable failed for user {}: {e}",
+                target.id
             );
-
-            return redirect_with_error("/moderation/users", FailedToDeleteSimAccount, None);
+            return redirect_with_error(RedirectTarget::ModerationUsers, FailedToDeleteSimAccount);
         }
 
         match sqlx::query(
@@ -371,26 +373,37 @@ pub async fn mod_delete_user(
         {
             Ok(result) if result.rows_affected() == 1 => {
                 info!(
-                    "Website user {} marked for deletion; OpenSimulator login disabled",
+                    "mod_delete_user: user {} marked for deletion; OpenSim login disabled",
                     target.id
                 );
-
-                redirect_with_info("/moderation/users", UserMarkedForDeletion)
+                redirect_with_info(RedirectTarget::ModerationUsers, UserMarkedForDeletion)
             }
-            Ok(_) => redirect_with_error("/moderation/users", NotFound, None),
+            Ok(_) => {
+                error!(
+                    "mod_delete_user: UPDATE affected != 1 rows for user {}",
+                    target.id
+                );
+                redirect_with_error(RedirectTarget::ModerationUsers, DbError)
+            }
             Err(e) => {
                 error!(
-                    "Failed to mark website user {} for deletion: {}",
-                    target.id, e
+                    "mod_delete_user: mark-for-deletion failed for user {}: {e}",
+                    target.id
                 );
-                redirect_with_error("/moderation/users", DbError, Some(&e))
+                redirect_with_error(RedirectTarget::ModerationUsers, DbError)
             }
         }
     } else {
         match db::delete_user(pool.get_ref(), target.id).await {
-            Ok(true) => redirect_with_info("/moderation/users", UserDeleted),
-            Ok(false) => redirect_with_error("/moderation/users", NotFound, None),
-            Err(e) => redirect_with_error("/moderation/users", DbError, Some(&e)),
+            Ok(true) => redirect_with_info(RedirectTarget::ModerationUsers, UserDeleted),
+            Ok(false) => redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
+            Err(e) => {
+                error!(
+                    "mod_delete_user: delete_user failed for user {}: {e}",
+                    target.id
+                );
+                redirect_with_error(RedirectTarget::ModerationUsers, DbError)
+            }
         }
     }
 }
@@ -404,12 +417,18 @@ pub async fn mod_reset_password(
 ) -> HttpResponse {
     let target = match db::find_by_id(pool.get_ref(), form.user_id).await {
         Ok(Some(u)) => u,
-        Ok(None) => return redirect_with_error("/moderation/users", NotFound, None),
-        Err(e) => return redirect_with_error("/moderation/users", DbError, Some(&e)),
+        Ok(None) => return redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
+        Err(e) => {
+            error!(
+                "mod_reset_password: find_by_id failed for {}: {e}",
+                form.user_id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
     };
 
     if !can_moderate(&actor.0, target.role, target.id) {
-        return redirect_with_error("/moderation/users", Forbidden, None);
+        return redirect_with_error(RedirectTarget::ModerationUsers, Forbidden);
     }
 
     let token = match confirm_email::generate_token_with_expiration(
@@ -419,17 +438,23 @@ pub async fn mod_reset_password(
     ) {
         Ok(t) => t,
         Err(e) => {
-            log::error!("mod_reset_password: token gen failed: {e}");
-            return redirect_with_error("/moderation/users", ServerError, None);
+            error!(
+                "mod_reset_password: token gen failed for user {}: {e}",
+                target.id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, ServerError);
         }
     };
 
     let email = match db::force_password_reset(pool.get_ref(), target.id, &token).await {
         Ok(Some(e)) => e,
-        Ok(None) => return redirect_with_error("/moderation/users", NotFound, None),
+        Ok(None) => return redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
         Err(e) => {
-            log::error!("mod_reset_password: db failed: {e}");
-            return redirect_with_error("/moderation/users", DbError, Some(&e));
+            error!(
+                "mod_reset_password: force_password_reset failed for user {}: {e}",
+                target.id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
         }
     };
 
@@ -441,14 +466,14 @@ pub async fn mod_reset_password(
     if let Err(e) =
         send_challenge_email(&cfg, &email, &target.first_name, &url, PasswordReset).await
     {
-        log::error!(
-            "mod_reset_password: send failed: {e}, user_id={}",
+        error!(
+            "mod_reset_password: send failed for user {}: {e}",
             target.id
         );
-        return redirect_with_error("/moderation/users", ServerError, Some(&*e));
+        return redirect_with_error(RedirectTarget::ModerationUsers, ServerError);
     }
 
-    redirect_with_info("/moderation/users", ResetLinkSet)
+    redirect_with_info(RedirectTarget::ModerationUsers, ResetLinkSet)
 }
 
 #[derive(Deserialize)]
@@ -468,32 +493,37 @@ pub async fn mod_set_role(
             || r == Permission::Moderator as i64
             || r == Permission::User as i64
     ) {
-        return redirect_with_error("/moderation/users", BadRequest, None);
+        return redirect_with_error(RedirectTarget::ModerationUsers, BadRequest);
     }
 
     let target = match db::find_by_id(pool.get_ref(), form.user_id).await {
         Ok(Some(u)) => u,
-        Ok(None) => return redirect_with_error("/moderation/users", NotFound, None),
-        Err(e) => return redirect_with_error("/moderation/users", DbError, Some(&e)),
+        Ok(None) => return redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
+        Err(e) => {
+            error!("mod_set_role: find_by_id failed for {}: {e}", form.user_id);
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
     };
 
-    // Can't act on yourself or someone at/above your rank.
     if !can_moderate(&actor.0, target.role, target.id) {
-        return redirect_with_error("/moderation/users", Forbidden, None);
+        return redirect_with_error(RedirectTarget::ModerationUsers, Forbidden);
     }
 
     if form.role <= (actor.0.permissions as i64) {
-        return redirect_with_error("/moderation/users", Forbidden, None);
+        return redirect_with_error(RedirectTarget::ModerationUsers, Forbidden);
     }
 
     if form.role == target.role {
-        return redirect_with_error("/moderation/users", RoleUnchanged, None);
+        return redirect_with_error(RedirectTarget::ModerationUsers, RoleUnchanged);
     }
 
     match db::set_role(pool.get_ref(), target.id, form.role).await {
-        Ok(true) => redirect_with_info("/moderation/users", RoleUpdated),
-        Ok(false) => redirect_with_error("/moderation/users", NotFound, None),
-        Err(e) => redirect_with_error("/moderation/users", DbError, Some(&e)),
+        Ok(true) => redirect_with_info(RedirectTarget::ModerationUsers, RoleUpdated),
+        Ok(false) => redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
+        Err(e) => {
+            error!("mod_set_role: set_role failed for user {}: {e}", target.id);
+            redirect_with_error(RedirectTarget::ModerationUsers, DbError)
+        }
     }
 }
 
@@ -506,28 +536,42 @@ pub async fn mod_approve_user(
 ) -> HttpResponse {
     let target = match db::find_by_id(pool.get_ref(), form.user_id).await {
         Ok(Some(u)) => u,
-        Ok(None) => return redirect_with_error("/moderation/users", NotFound, None),
-        Err(e) => return redirect_with_error("/moderation/users", DbError, Some(&e)),
+        Ok(None) => return redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
+        Err(e) => {
+            error!(
+                "mod_approve_user: find_by_id failed for {}: {e}",
+                form.user_id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
     };
 
     if !can_moderate(&actor.0, target.role, target.id) {
-        return redirect_with_error("/moderation/users", Forbidden, None);
+        return redirect_with_error(RedirectTarget::ModerationUsers, Forbidden);
     }
 
     match approve_and_send(&cfg, pool.get_ref(), token_key.get_ref(), &target).await {
-        Ok(()) => redirect_with_info("/moderation/users", ApprovalSent),
-        Err(ApproveError::NotFound) => redirect_with_info("/moderation/users", AlreadyVerified),
+        Ok(()) => redirect_with_info(RedirectTarget::ModerationUsers, ApprovalSent),
+        Err(ApproveError::NotFound) => {
+            redirect_with_info(RedirectTarget::ModerationUsers, AlreadyVerified)
+        }
         Err(ApproveError::Token(e)) => {
-            log::error!("mod_approve_user: token gen failed: {e}");
-            redirect_with_error("/moderation/users", ServerError, None)
+            error!(
+                "mod_approve_user: token gen failed for user {}: {e}",
+                target.id
+            );
+            redirect_with_error(RedirectTarget::ModerationUsers, ServerError)
         }
         Err(ApproveError::Db(e)) => {
-            log::error!("mod_approve_user: db failed: {e}");
-            redirect_with_error("/moderation/users", DbError, Some(&e))
+            error!(
+                "mod_approve_user: approve_pending_user failed for user {}: {e}",
+                target.id
+            );
+            redirect_with_error(RedirectTarget::ModerationUsers, DbError)
         }
         Err(ApproveError::Email(e)) => {
-            log::error!("mod_approve_user: send failed: {e}");
-            redirect_with_error("/moderation/users", ServerError, Some(&*e))
+            error!("mod_approve_user: send failed for user {}: {e}", target.id);
+            redirect_with_error(RedirectTarget::ModerationUsers, ServerError)
         }
     }
 }
@@ -567,7 +611,7 @@ pub(crate) async fn approve_and_send(
 pub(crate) enum ApproveError {
     Token(String),
     Db(sqlx::Error),
-    Email(Box<dyn std::error::Error>),
+    Email(crate::routes::email::EmailError),
     NotFound,
 }
 
@@ -586,18 +630,24 @@ pub async fn mod_disable_login(
 ) -> HttpResponse {
     let target = match db::find_by_id(pool.get_ref(), form.user_id).await {
         Ok(Some(u)) => u,
-        Ok(None) => return redirect_with_error("/moderation/users", NotFound, None),
-        Err(e) => return redirect_with_error("/moderation/users", DbError, Some(&e)),
+        Ok(None) => return redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
+        Err(e) => {
+            error!(
+                "mod_disable_login: find_by_id failed for {}: {e}",
+                form.user_id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
     };
 
     if !can_moderate(&actor.0, target.role, target.id) {
-        return redirect_with_error("/moderation/users", Forbidden, None);
+        return redirect_with_error(RedirectTarget::ModerationUsers, Forbidden);
     }
 
     let enabled = form.enabled != 0;
     if target.enabled == enabled {
         return redirect_with_info(
-            "/moderation/users",
+            RedirectTarget::ModerationUsers,
             if enabled {
                 LoginAlreadyEnabled
             } else {
@@ -605,30 +655,35 @@ pub async fn mod_disable_login(
             },
         );
     }
+
     if !enabled {
         if let Err(e) = opensim_disable_account(&client, &pool, &config, form.user_id).await {
             error!(
-                "Failed to disable OpenSimulator account for website user {}: {}",
-                target.id, e
+                "mod_disable_login: OpenSim disable failed for user {}: {e}",
+                target.id
             );
-
-            return redirect_with_error("/moderation/users", FailedToDeleteSimAccount, None);
+            return redirect_with_error(RedirectTarget::ModerationUsers, FailedToDeleteSimAccount);
         }
     } else if let Err(e) = opensim_enable_account(&client, &pool, &config, form.user_id).await {
         error!(
-            "Failed to enable OpenSimulator account for website user {}: {}",
-            target.id, e
+            "mod_disable_login: OpenSim enable failed for user {}: {e}",
+            target.id
         );
-
-        return redirect_with_error("/moderation/users", FailedToEnableSimAccount, None);
+        return redirect_with_error(RedirectTarget::ModerationUsers, FailedToEnableSimAccount);
     }
 
     match db::set_enabled(pool.get_ref(), target.id, enabled).await {
         Ok(true) => redirect_with_info(
-            "/moderation/users",
+            RedirectTarget::ModerationUsers,
             if enabled { LoginEnabled } else { LoginDisabled },
         ),
-        Ok(false) => redirect_with_error("/moderation/users", NotFound, None),
-        Err(e) => redirect_with_error("/moderation/users", DbError, Some(&e)),
+        Ok(false) => redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
+        Err(e) => {
+            error!(
+                "mod_disable_login: set_enabled failed for user {}: {e}",
+                target.id
+            );
+            redirect_with_error(RedirectTarget::ModerationUsers, DbError)
+        }
     }
 }

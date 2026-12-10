@@ -1,8 +1,10 @@
 mod db;
 mod grid;
 mod grid_status;
+mod notices;
 mod routes;
 
+use actix_governor::{Governor, GovernorConfigBuilder};
 use actix_session::{Session, SessionMiddleware, storage::CookieSessionStore};
 use actix_web::{
     App, Error, HttpResponse, HttpServer,
@@ -12,7 +14,6 @@ use actix_web::{
     middleware::{Next, from_fn},
     web::{self, Path},
 };
-use reqwest::Client;
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::SqlitePoolOptions;
@@ -21,6 +22,58 @@ use crate::grid_status::GridStatus;
 
 fn default_smtp_port() -> u16 {
     587
+}
+
+use std::borrow::Cow;
+
+#[derive(Debug, Clone)]
+pub(crate) enum RedirectTarget {
+    Home,
+    Account,
+    AccountEmail,
+    AccountPassword,
+    AccountDelete,
+    AccountName,
+    Login,
+    Signup,
+    Confirm,
+    ModerationUsers,
+
+    /// Dynamic target: a fixed path plus one query param, e.g. `/set_password?token=…`.
+    Dynamic {
+        path: &'static str,
+        param: Option<(&'static str, String)>,
+    },
+}
+
+impl RedirectTarget {
+    /// Construct a dynamic target: `path` with an optional `key=value` query.
+    pub(crate) fn dynamic(path: &'static str, param: Option<(&'static str, &str)>) -> Self {
+        Self::Dynamic {
+            path,
+            param: param.map(|(k, v)| (k, v.to_string())),
+        }
+    }
+
+    pub(crate) fn path(&self) -> Cow<'static, str> {
+        match self {
+            Self::Home => Cow::Borrowed("/"),
+            Self::Account => Cow::Borrowed("/account"),
+            Self::AccountEmail => Cow::Borrowed("/account/email"),
+            Self::AccountPassword => Cow::Borrowed("/account/password"),
+            Self::AccountDelete => Cow::Borrowed("/account/delete"),
+            Self::AccountName => Cow::Borrowed("/account/name"),
+            Self::Login => Cow::Borrowed("/login"),
+            Self::Signup => Cow::Borrowed("/signup"),
+            Self::Confirm => Cow::Borrowed("/confirm"),
+            Self::ModerationUsers => Cow::Borrowed("/moderation/users"),
+            Self::Dynamic {
+                path,
+                param: Some((k, v)),
+            } => Cow::Owned(format!("{path}?{k}={v}")),
+            Self::Dynamic { path, param: None } => Cow::Borrowed(path),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
@@ -119,7 +172,6 @@ const HEADER_MARKER: &str = "<!--HEADER_AUTH-->";
 
 const CONFIG_YML: &str = include_str!("../config.yml");
 const SESSION_KEY: &str = include_str!("../.session_key.txt");
-const INTERNAL_API_KEY: &str = include_str!("../.internal_api_key.txt");
 
 pub(crate) fn current_user(session: &Session) -> Option<UserSession> {
     session
@@ -386,21 +438,26 @@ async fn main() -> std::io::Result<()> {
 
     let secret_string = SESSION_KEY.trim().to_string();
     let session_key = Key::from(secret_string.as_bytes());
-
-    let api_key = web::Data::new(INTERNAL_API_KEY.trim().to_string());
     let token_key = web::Data::new(secret_string);
+
+    let governor_conf = GovernorConfigBuilder::default()
+        .seconds_per_request(2)
+        .burst_size(20)
+        .use_headers()
+        .finish()
+        .expect("invalid governor config");
 
     HttpServer::new(move || {
         App::new()
             .app_data(site_config.clone())
             .app_data(token_key.clone())
             .app_data(web::Data::new(pool.clone()))
-            .app_data(api_key.clone())
             .app_data(web::Data::new(http_client.clone()))
             .app_data(web::Data::new(grid_url.clone()))
             .app_data(web::Data::new(grid_status.clone()))
+            .wrap(Governor::new(&governor_conf))
             // prevents requests when the grid is not up
-            .wrap(from_fn(grid_guard))
+            //.wrap(from_fn(grid_guard))
             .wrap(
                 SessionMiddleware::builder(CookieSessionStore::default(), session_key.clone())
                     .cookie_secure(false)

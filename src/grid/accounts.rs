@@ -157,25 +157,6 @@ async fn opensim_update_account_field(
     Ok(())
 }
 
-pub async fn opensim_update_name(
-    client: &Client,
-    pool: &SqlitePool,
-    config: &SiteConfig,
-    user_id: i64,
-    first_name: &str,
-    last_name: &str,
-) -> Result<(), Box<dyn Error + Send + Sync>> {
-    opensim_update_account_field(
-        client,
-        pool,
-        config,
-        user_id,
-        &[("FirstName", first_name), ("LastName", last_name)],
-        "name",
-    )
-    .await
-}
-
 pub async fn opensim_update_email(
     client: &Client,
     pool: &SqlitePool,

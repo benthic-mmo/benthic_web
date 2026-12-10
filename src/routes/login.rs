@@ -7,17 +7,18 @@ use serde::Deserialize;
 use sqlx::SqlitePool;
 
 use crate::{
-    Permission, SiteConfig, UserSession, db,
-    routes::auth::verify_password,
-    routes::email::ChallengeEmailType::PasswordReset,
-    routes::errors::{
+    Permission, RedirectTarget, SiteConfig, UserSession, db,
+    notices::{
         AppError::{
             AccountDisabled, DbError, InvalidCredentials, MissingCredentials, ServerError,
             SessionError, UserNotVerified,
         },
         redirect_with_error,
     },
-    routes::password::issue_and_send_token,
+    routes::{
+        auth::verify_password, email::ChallengeEmailType::PasswordReset,
+        password::issue_and_send_token,
+    },
 };
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
@@ -44,25 +45,28 @@ pub(crate) async fn login(
     let password = &form.password;
 
     if first_name.is_empty() || last_name.is_empty() || password.is_empty() {
-        return redirect_with_error("/login", MissingCredentials, None);
+        return redirect_with_error(RedirectTarget::Login, MissingCredentials);
     }
 
     let user = match db::find_by_username(pool.get_ref(), first_name, last_name).await {
         Ok(Some(u)) => u,
-        Ok(None) => return redirect_with_error("/login", InvalidCredentials, None),
-        Err(e) => return redirect_with_error("/login", DbError, Some(&e)),
+        Ok(None) => return redirect_with_error(RedirectTarget::Login, InvalidCredentials),
+        Err(e) => {
+            log::error!("login: find_by_username failed: {e}");
+            return redirect_with_error(RedirectTarget::Login, DbError);
+        }
     };
 
     let Some(stored_hash) = user.password_hash.as_deref() else {
-        return redirect_with_error("/login", InvalidCredentials, None);
+        return redirect_with_error(RedirectTarget::Login, InvalidCredentials);
     };
 
     if !verify_password(password, stored_hash) {
-        return redirect_with_error("/login", InvalidCredentials, None);
+        return redirect_with_error(RedirectTarget::Login, InvalidCredentials);
     }
 
     if !user.enabled {
-        return redirect_with_error("/login", AccountDisabled, None);
+        return redirect_with_error(RedirectTarget::Login, AccountDisabled);
     }
 
     if !user.is_verified() {
@@ -79,42 +83,39 @@ pub(crate) async fn login(
     };
 
     if let Err(e) = session.insert("user", &session_user) {
-        return redirect_with_error("/login", SessionError, Some(&e));
+        log::error!(
+            "login: session insert failed for user {}: {e}",
+            session_user.id
+        );
+        return redirect_with_error(RedirectTarget::Login, SessionError);
     }
+
     if let Err(e) = db::set_last_login(pool.get_ref(), user.id).await {
+        // Non-fatal: the user is logged in, we just missed the audit timestamp.
         log::error!("login: set_last_login failed: {e}, user_id={}", user.id);
     }
+
     HttpResponse::SeeOther()
-        .insert_header(("Location", "/"))
+        .insert_header(("Location", RedirectTarget::Home.path().into_owned()))
         .finish()
 }
 
 async fn reissue_verification(
     user: &db::UserRow,
     cfg: &web::Data<SiteConfig>,
-    token_key: &web::Data<String>,
-    pool: &web::Data<SqlitePool>,
+    token_key: &str,
+    pool: &SqlitePool,
 ) -> HttpResponse {
     log::info!(
         "login: re-issuing verification for unverified user {}",
         user.id
     );
 
-    match issue_and_send_token(
-        cfg,
-        pool.get_ref(),
-        user,
-        token_key.get_ref(),
-        "/confirm",
-        false,
-        PasswordReset,
-    )
-    .await
-    {
-        Ok(()) => redirect_with_error("/login", UserNotVerified, None),
+    match issue_and_send_token(cfg, pool, user, token_key, "/confirm", false, PasswordReset).await {
+        Ok(()) => redirect_with_error(RedirectTarget::Login, UserNotVerified),
         Err(e) => {
-            log::error!("login: re-send failed: {e}, {}", user.id);
-            redirect_with_error("/login", ServerError, Some(&*e))
+            log::error!("login: re-send failed for user {}: {e}", user.id);
+            redirect_with_error(RedirectTarget::Login, ServerError)
         }
     }
 }
@@ -122,6 +123,6 @@ async fn reissue_verification(
 pub(crate) async fn logout(session: Session) -> HttpResponse {
     session.purge();
     HttpResponse::SeeOther()
-        .insert_header(("Location", "/"))
+        .insert_header(("Location", RedirectTarget::Home.path().into_owned()))
         .finish()
 }

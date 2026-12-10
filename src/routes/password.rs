@@ -7,21 +7,22 @@ use confirm_email::generate_token_with_expiration;
 use reqwest::Client;
 use serde::Deserialize;
 use sqlx::SqlitePool;
+use thiserror::Error;
 
 use crate::{
-    Permission, SiteConfig, UserSession, db,
+    Permission, RedirectTarget, SiteConfig, UserSession, db,
     grid::accounts::opensim_create_account,
+    notices::{
+        AppError::{
+            DbError, FailedToCreateSimAccount, InvalidOrExpiredToken, PasswordTooShort,
+            PasswordsDontMatch, ServerError, SessionError,
+        },
+        AppInfo::PasswordUpdated,
+        redirect_with_error, redirect_with_info,
+    },
     routes::{
         auth::{self, TokenError, hash_password},
-        email::{ChallengeEmailType, send_challenge_email},
-        errors::{
-            AppError::{
-                DbError, FailedToCreateSimAccount, InvalidOrExpiredToken, PasswordTooShort,
-                PasswordsDontMatch, ServerError, SessionError,
-            },
-            redirect_with_error,
-        },
-        info::{AppInfo::PasswordUpdated, redirect_with_info},
+        email::{ChallengeEmailType, EmailError, send_challenge_email},
     },
 };
 
@@ -30,17 +31,30 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/set_password", web::post().to(set_password));
 }
 
+#[derive(Debug, Error)]
+pub(crate) enum IssueTokenError {
+    #[error("token generation failed: {0}")]
+    Token(String),
+    #[error("token write returned false")]
+    TokenWrite,
+    #[error("database error: {0}")]
+    Db(#[from] sqlx::Error),
+    #[error(transparent)]
+    Email(#[from] EmailError),
+}
+
 // issue and send challenge token
 pub(crate) async fn issue_and_send_token(
-    cfg: &web::Data<SiteConfig>,
+    cfg: &SiteConfig,
     pool: &SqlitePool,
     user: &db::UserRow,
     token_key: &str,
     url_path: &str,
     allow_verified: bool,
     email_type: ChallengeEmailType,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let token = generate_token_with_expiration(user.email.clone(), token_key.to_string(), 3600)?;
+) -> Result<(), IssueTokenError> {
+    let token = generate_token_with_expiration(user.email.clone(), token_key.to_string(), 3600)
+        .map_err(|e| IssueTokenError::Token(e.to_string()))?;
 
     let ok = if allow_verified {
         db::set_verification_token_any(pool, user.id, &token).await?
@@ -48,7 +62,7 @@ pub(crate) async fn issue_and_send_token(
         db::set_verification_token(pool, user.id, &token).await?
     };
     if !ok {
-        return Err("token write returned false".into());
+        return Err(IssueTokenError::TokenWrite);
     }
 
     let url = format!(
@@ -61,13 +75,16 @@ pub(crate) async fn issue_and_send_token(
     Ok(())
 }
 
-// post data coming from web for setting the password for an unverifired user
 #[derive(Deserialize)]
 pub(crate) struct SetPasswordForm {
     pub token: String,
     pub password: String,
     pub password_confirm: String,
 }
+fn retry_url(token: &str) -> RedirectTarget {
+    RedirectTarget::dynamic("/set_password", Some(("token", token)))
+}
+
 pub(crate) async fn set_password(
     config: web::Data<SiteConfig>,
     client: web::Data<Client>,
@@ -76,13 +93,13 @@ pub(crate) async fn set_password(
     pool: web::Data<SqlitePool>,
     token_key: web::Data<String>,
 ) -> HttpResponse {
-    let retry_url = format!("/set_password?token={}", form.token);
+    let retry = retry_url(&form.token);
 
     if form.password.len() < 8 {
-        return redirect_with_error(&retry_url, PasswordTooShort, None);
+        return redirect_with_error(retry, PasswordTooShort);
     }
     if form.password != form.password_confirm {
-        return redirect_with_error(&retry_url, PasswordsDontMatch, None);
+        return redirect_with_error(retry, PasswordsDontMatch);
     }
 
     let user =
@@ -90,27 +107,43 @@ pub(crate) async fn set_password(
             Ok(Some(u)) => u,
             Ok(None) => {
                 log::warn!("set_password: token valid but no row matches");
-                return redirect_with_error("/signup", InvalidOrExpiredToken, None);
+                return redirect_with_error(RedirectTarget::Signup, InvalidOrExpiredToken);
             }
             Err(TokenError::Invalid(_)) => {
-                return redirect_with_error("/signup", InvalidOrExpiredToken, None);
+                return redirect_with_error(RedirectTarget::Signup, InvalidOrExpiredToken);
             }
-            Err(TokenError::Db(e)) => return redirect_with_error("/signup", DbError, Some(&e)),
+            Err(TokenError::Db(e)) => {
+                log::error!("set_password: token DB lookup failed: {e}");
+                return redirect_with_error(RedirectTarget::Signup, DbError);
+            }
         };
 
     let password_hash = match hash_password(&form.password) {
         Ok(h) => h,
-        Err(e) => return redirect_with_error("/signup", ServerError, Some(&e)),
+        Err(e) => {
+            log::error!(
+                "set_password: hash_password failed for user {}: {e}",
+                user.id
+            );
+            return redirect_with_error(RedirectTarget::Signup, ServerError);
+        }
     };
 
     match db::verify_user_and_set_password(pool.get_ref(), user.id, &password_hash).await {
         Ok(true) => {}
         Ok(false) => {
             log::warn!("set_password: user {} disappeared during update", user.id);
-            return redirect_with_error("/signup", InvalidOrExpiredToken, None);
+            return redirect_with_error(RedirectTarget::Signup, InvalidOrExpiredToken);
         }
-        Err(e) => return redirect_with_error("/signup", DbError, Some(&e)),
+        Err(e) => {
+            log::error!(
+                "set_password: verify_user_and_set_password failed for user {}: {e}",
+                user.id
+            );
+            return redirect_with_error(RedirectTarget::Signup, DbError);
+        }
     }
+
     let session_user = UserSession {
         id: user.id,
         first_name: user.first_name.clone(),
@@ -120,7 +153,11 @@ pub(crate) async fn set_password(
         permissions: Permission::from_db(user.role),
     };
     if let Err(e) = session.insert("user", &session_user) {
-        return redirect_with_error("/login", SessionError, Some(&e));
+        log::error!(
+            "set_password: session insert failed for user {}: {e}",
+            user.id
+        );
+        return redirect_with_error(RedirectTarget::Login, SessionError);
     }
 
     match opensim_create_account(
@@ -129,25 +166,23 @@ pub(crate) async fn set_password(
         &config,
         &user.first_name,
         &user.last_name,
-        &form.password.clone(),
+        &form.password,
         &user.email,
         user.id,
     )
     .await
     {
-        Ok(()) => redirect_with_info("/", PasswordUpdated),
+        Ok(()) => redirect_with_info(RedirectTarget::Home, PasswordUpdated),
         Err(e) => {
             log::error!(
-                "set_password: OpenSim account creation failed for user {}: {}",
-                user.id,
-                e
+                "set_password: OpenSim account creation failed for user {}: {e}",
+                user.id
             );
-            redirect_with_error("/", FailedToCreateSimAccount, None)
+            redirect_with_error(RedirectTarget::Home, FailedToCreateSimAccount)
         }
     }
 }
 
-/// post data for confirming a password
 #[derive(Deserialize)]
 pub(crate) struct ConfirmQuery {
     pub token: String,
@@ -164,21 +199,24 @@ pub(crate) async fn confirm(
         Ok(Some(u)) => u,
         Ok(None) => {
             log::warn!("confirm: token valid but no row matches");
-            return redirect_with_error("/signup", InvalidOrExpiredToken, None);
+            return redirect_with_error(RedirectTarget::Signup, InvalidOrExpiredToken);
         }
         Err(TokenError::Invalid(_)) => {
-            return redirect_with_error("/signup", InvalidOrExpiredToken, None);
+            return redirect_with_error(RedirectTarget::Signup, InvalidOrExpiredToken);
         }
-        Err(TokenError::Db(e)) => return redirect_with_error("/signup", DbError, Some(&e)),
+        Err(TokenError::Db(e)) => {
+            log::error!("confirm: token DB lookup failed: {e}");
+            return redirect_with_error(RedirectTarget::Signup, DbError);
+        }
     };
 
     let destination = if user.is_verified() {
-        format!("/reset_password?token={}", query.token)
+        RedirectTarget::dynamic("/reset_password", Some(("token", &query.token)))
     } else {
-        format!("/set_password?token={}", query.token)
+        RedirectTarget::dynamic("/set_password", Some(("token", &query.token)))
     };
 
     HttpResponse::SeeOther()
-        .insert_header(("Location", destination))
+        .insert_header(("Location", destination.path().into_owned()))
         .finish()
 }
