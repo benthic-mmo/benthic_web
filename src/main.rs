@@ -46,6 +46,7 @@ pub(crate) enum RedirectTarget {
     Confirm,
     ModerationUsers,
     HypergridBans,
+    ModerationEmails,
 
     /// Dynamic target: a fixed path plus one query param, e.g. `/set_password?token=…`.
     Dynamic {
@@ -75,6 +76,7 @@ impl RedirectTarget {
             Self::Confirm => Cow::Borrowed("/confirm"),
             Self::ModerationUsers => Cow::Borrowed("/moderation/users"),
             Self::HypergridBans => Cow::Borrowed("/plugins/bans/hypergrid"),
+            Self::ModerationEmails => Cow::Borrowed("/moderation/email"),
             Self::Dynamic {
                 path,
                 param: Some((k, v)),

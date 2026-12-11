@@ -51,6 +51,8 @@ macro_rules! error_table {
             (InvalidIpAddress,           "invalid_ip_address",           "The IP address must be a valid IPv4 or IPv6 address."),
             (InvalidId0,                 "invalid_id0",                  "The hardware ID (ID0) is invalid."),
             (InvalidGridUrl,             "invalid_grid_url",             "The grid address must be a valid HTTP or HTTPS URL."),
+
+            (FailedToCreateEmailban,     "email_ban_failed",             "Failed to create email ban"),
         }
     };
 }

@@ -34,6 +34,7 @@ export const MESSAGES = {
   "invalid_ip_address": "The IP address must be a valid IPv4 or IPv6 address.",
   "invalid_id0": "The hardware ID (ID0) is invalid.",
   "invalid_grid_url": "The grid address must be a valid HTTP or HTTPS URL.",
+  "email_ban_failed": "Failed to create email ban",
 };
 
 export const INFOS = {

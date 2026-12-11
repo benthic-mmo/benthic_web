@@ -3,15 +3,20 @@ use log::{error, info};
 use reqwest::Client;
 use serde::Deserialize;
 use sqlx::SqlitePool;
+use url::Url;
 
 use crate::{
     Permission, RedirectTarget, SignupStatus, SiteConfig, UserSession,
-    db::{self, get_grid_principal_id},
+    db::{
+        self, EmailBanRow, create_email_ban, create_email_domain_ban, delete_email_ban,
+        delete_email_domain_ban, get_grid_principal_id, list_email_bans_page,
+        list_email_domain_bans_page,
+    },
     grid::accounts::{opensim_disable_account, opensim_enable_account},
     notices::{
         AppError::{
-            BadRequest, DbError, FailedToDeleteSimAccount, FailedToEnableSimAccount, Forbidden,
-            NotFound, RoleUnchanged, ServerError,
+            self, BadRequest, DbError, FailedToDeleteSimAccount, FailedToEnableSimAccount,
+            Forbidden, NotFound, RoleUnchanged, ServerError,
         },
         AppInfo::{
             AlreadyVerified, ApprovalSent, LoginAlreadyDisabled, LoginAlreadyEnabled,
@@ -45,7 +50,10 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route("/users/delete", web::post().to(mod_delete_user))
             .route("/users/reset_password", web::post().to(mod_reset_password))
             .route("/users/disable_login", web::post().to(mod_disable_login))
-            .route("/users/role", web::post().to(mod_set_role)),
+            .route("/users/role", web::post().to(mod_set_role))
+            .route("/email", web::get().to(moderation_email))
+            .route("/email/bans/delete", web::post().to(email_delete_ban))
+            .route("/email/bans/create", web::post().to(email_create_ban)),
     );
 }
 
@@ -684,6 +692,252 @@ pub async fn mod_disable_login(
                 target.id
             );
             redirect_with_error(RedirectTarget::ModerationUsers, DbError)
+        }
+    }
+}
+
+const EMAIL_DOMAIN_ROW_TPL: &str =
+    include_str!("../../site/_includes/moderation/email_domain_ban_row.html");
+const EMAIL_ROW_TPL: &str = include_str!("../../site/_includes/moderation/email_ban_row.html");
+const JEKYLL_PLUGINS_BANS_EMAIL: &str = "moderation/email/index.html";
+
+const PATH_EMAIL: &str = "/moderation/email";
+
+pub async fn moderation_email(
+    actor: RequireModerator,
+    query: web::Query<PageQuery>,
+    pool: web::Data<SqlitePool>,
+    config: web::Data<SiteConfig>,
+) -> HttpResponse {
+    let page = query.page.max(1);
+
+    let domain = match list_email_domain_bans_page(pool.get_ref(), page, PER_PAGE).await {
+        Ok(result) => result,
+        Err(e) => {
+            error!("moderation_email: failed loading email domain bans: {e}");
+
+            return HttpResponse::InternalServerError().body("Could not load email domain bans");
+        }
+    };
+
+    let email = match list_email_bans_page(pool.get_ref(), page, PER_PAGE).await {
+        Ok(result) => result,
+        Err(e) => {
+            error!("moderation_email: failed loading email bans: {e}");
+
+            return HttpResponse::InternalServerError().body("Could not load email bans");
+        }
+    };
+
+    let domain_rows: String = domain.0.iter().map(render_email_domain_ban).collect();
+    let email_rows: String = email.0.iter().map(render_email_ban).collect();
+
+    let Some(shell) = crate::JekyllAssets::get(JEKYLL_PLUGINS_BANS_EMAIL) else {
+        error!(
+            "moderation_email: {} template missing",
+            JEKYLL_PLUGINS_BANS_EMAIL
+        );
+
+        return HttpResponse::InternalServerError().body("Moderation email template missing");
+    };
+
+    let html = String::from_utf8_lossy(&shell.data)
+        .replace("__EMAIL_DOMAIN_BAN_COUNT__", &domain.1.to_string())
+        .replace("__EMAIL_BAN_COUNT__", &email.1.to_string())
+        .replace("__BANNED_EMAIL_DOMAIN_ROWS__", &domain_rows)
+        .replace("__BANNED_EMAIL_ROWS__", &email_rows)
+        .replace(
+            "<!--EMAIL_DOMAIN_BAN_PAGER-->",
+            &render_pager(page, domain.1, PER_PAGE, PATH_EMAIL),
+        )
+        .replace(
+            "<!--EMAIL_BAN_PAGER-->",
+            &render_pager(page, email.1, PER_PAGE, PATH_EMAIL),
+        );
+
+    render_page(&html, Some(&actor.0), config)
+}
+fn render_email_ban(ban: &EmailBanRow) -> String {
+    render_email_ban_row(EMAIL_ROW_TPL, ban, "__EMAIL_ADDRESS__", "email")
+}
+
+fn render_email_domain_ban(ban: &EmailBanRow) -> String {
+    render_email_ban_row(
+        EMAIL_DOMAIN_ROW_TPL,
+        ban,
+        "__EMAIL_DOMAIN__",
+        "email_domain",
+    )
+}
+
+fn render_email_ban_row(
+    template: &str,
+    ban: &EmailBanRow,
+    value_placeholder: &str,
+    ban_type: &str,
+) -> String {
+    let value = esc(&ban.value);
+
+    let reason = ban
+        .reason
+        .as_deref()
+        .filter(|reason| !reason.trim().is_empty())
+        .map(esc)
+        .unwrap_or_else(|| "No reason provided".into());
+
+    let expires = ban
+        .expires_at
+        .as_deref()
+        .map(esc)
+        .unwrap_or_else(|| "Never".into());
+
+    let actions = format!(
+        r#"
+        <div class="moderation-actions">
+            <form action="{action}" method="POST"
+                  onsubmit="return confirm('Remove this ban?');">
+                <input type="hidden" name="ban_id" value="{ban_id}">
+                <input type="hidden" name="ban_type" value="{ban_type}">
+                <button type="submit" class="button-danger">
+                    Remove Ban
+                </button>
+            </form>
+        </div>
+        "#,
+        action = "/moderation/email/bans/delete",
+        ban_id = ban.id,
+        ban_type = esc(ban_type),
+    );
+
+    template
+        .replace(value_placeholder, &value)
+        .replace("__BAN_ID__", &ban.id.to_string())
+        .replace("__BAN_TYPE__", &esc(ban_type))
+        .replace("__BAN_VALUE__", &value)
+        .replace("__BAN_REASON__", &reason)
+        .replace("__BAN_CREATED__", &esc(&ban.created_at))
+        .replace("__BAN_EXPIRES__", &expires)
+        .replace(
+            "__CREATED_BY__",
+            &ban.created_by
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "Unknown".into()),
+        )
+        .replace("__ACTIONS__", &actions)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteBanForm {
+    pub ban_id: i64,
+    pub ban_type: String,
+}
+pub async fn email_delete_ban(
+    _actor: RequireModerator,
+    form: web::Form<DeleteBanForm>,
+    pool: web::Data<SqlitePool>,
+) -> HttpResponse {
+    let result = match form.ban_type.as_str() {
+        "email" => delete_email_ban(pool.get_ref(), form.ban_id).await,
+        "email_domain" => delete_email_domain_ban(pool.get_ref(), form.ban_id).await,
+        _ => {
+            return HttpResponse::BadRequest().body("Invalid email ban type");
+        }
+    };
+
+    match result {
+        Ok(true) => HttpResponse::SeeOther()
+            .append_header(("Location", PATH_EMAIL))
+            .finish(),
+
+        Ok(false) => HttpResponse::NotFound().body("Email ban not found"),
+
+        Err(e) => {
+            error!("email_delete_ban: failed deleting email ban: {e}");
+            HttpResponse::InternalServerError().body("Could not delete email ban")
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateEmailBanForm {
+    pub value: String,
+    pub reason: Option<String>,
+}
+
+pub async fn email_create_ban(
+    actor: RequireModerator,
+    form: web::Form<CreateEmailBanForm>,
+    pool: web::Data<SqlitePool>,
+) -> HttpResponse {
+    let value = form.value.trim().to_lowercase();
+
+    if value.is_empty() {
+        return redirect_with_error(RedirectTarget::ModerationEmails, AppError::EmptyBanValue);
+    }
+
+    let reason = form
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty());
+
+    let result = if value.contains('@') {
+        let valid_email = value.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && !domain.is_empty()
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+                && !value.chars().any(char::is_whitespace)
+        });
+
+        if !valid_email {
+            return redirect_with_error(
+                RedirectTarget::ModerationEmails,
+                AppError::InvalidEmailFormat,
+            );
+        }
+
+        create_email_ban(pool.get_ref(), &value, reason, Some(actor.0.id), None).await
+    } else {
+        let url_input = if value.contains("://") {
+            value.clone()
+        } else {
+            format!("https://{value}")
+        };
+
+        let domain = match Url::parse(&url_input) {
+            Ok(url) if matches!(url.scheme(), "http" | "https") => match url.host_str() {
+                Some(host) if host.contains('.') => host.trim_end_matches('.').to_lowercase(),
+                _ => {
+                    return redirect_with_error(
+                        RedirectTarget::ModerationEmails,
+                        AppError::InvalidGridUrl,
+                    );
+                }
+            },
+            _ => {
+                return redirect_with_error(
+                    RedirectTarget::ModerationEmails,
+                    AppError::InvalidGridUrl,
+                );
+            }
+        };
+
+        create_email_domain_ban(pool.get_ref(), &domain, reason, Some(actor.0.id), None).await
+    };
+
+    match result {
+        Ok(_) => HttpResponse::SeeOther()
+            .append_header(("Location", PATH_EMAIL))
+            .finish(),
+
+        Err(e) => {
+            error!("email_create_ban: failed creating email ban: {e}");
+            redirect_with_error(
+                RedirectTarget::ModerationEmails,
+                AppError::FailedToCreateEmailban,
+            )
         }
     }
 }

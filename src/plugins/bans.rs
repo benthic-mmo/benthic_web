@@ -20,7 +20,6 @@ use url::Url;
 use uuid::Uuid;
 
 const JEKYLL_PLUGINS_BANS_HYPERGRID: &str = "plugins/bans/hypergrid/index.html";
-const JEKYLL_PLUGINS_BANS_EMAIL: &str = "plugins/bans/email/index.html";
 
 const USER_ROW_TPL: &str = include_str!("../../site/_includes/moderation/user_ban_row.html");
 const IP_ROW_TPL: &str = include_str!("../../site/_includes/moderation/ip_ban_row.html");
@@ -30,13 +29,9 @@ const HARDWARE_ROW_TPL: &str =
 const HYPERGRID_USER_ROW_TPL: &str =
     include_str!("../../site/_includes/moderation/hypergrid_user_row.html");
 
-const EMAIL_DOMAIN_ROW_TPL: &str =
-    include_str!("../../site/_includes/moderation/email_domain_ban_row.html");
-const EMAIL_ROW_TPL: &str = include_str!("../../site/_includes/moderation/email_ban_row.html");
 const PAGER_TPL: &str = include_str!("../../site/_includes/moderation/pager.html");
 
 const PATH_HYPERGRID: &str = "/plugins/bans/hypergrid";
-const PATH_EMAIL: &str = "/plugins/bans/email";
 const PATH_BANS_DELETE: &str = "/plugins/bans/delete";
 
 const PER_PAGE: i64 = 25;
@@ -48,10 +43,10 @@ pub fn configure(bans_db_path: PathBuf) -> impl FnOnce(&mut web::ServiceConfig) 
             .connect_lazy(&format!("sqlite://{}?mode=rw", bans_db_path.display()))
             .expect("invalid bans database URL");
 
-        cfg.app_data(web::Data::new(pool)).service(
+        cfg.service(
             web::scope("/plugins/bans")
+                .app_data(web::Data::new(pool))
                 .route("/hypergrid", web::get().to(moderation_hypergrid))
-                .route("/email", web::get().to(moderation_email))
                 .route("/create", web::post().to(moderation_create_ban))
                 .route("/delete", web::post().to(moderation_delete_ban)),
         );
@@ -290,61 +285,6 @@ pub async fn moderation_delete_ban(
     }
 }
 
-pub async fn moderation_email(
-    actor: RequireModerator,
-    query: web::Query<PageQuery>,
-    pool: web::Data<SqlitePool>,
-    config: web::Data<SiteConfig>,
-) -> HttpResponse {
-    let page = query.page.max(1);
-
-    let domain = match list_bans_page(pool.get_ref(), "email_domain", page, PER_PAGE).await {
-        Ok(result) => result,
-        Err(e) => {
-            error!("moderation_email: failed loading email domain bans: {e}");
-
-            return HttpResponse::InternalServerError().body("Could not load email domain bans");
-        }
-    };
-
-    let email = match list_bans_page(pool.get_ref(), "email", page, PER_PAGE).await {
-        Ok(result) => result,
-        Err(e) => {
-            error!("moderation_email: failed loading email bans: {e}");
-
-            return HttpResponse::InternalServerError().body("Could not load email bans");
-        }
-    };
-
-    let domain_rows: String = domain.0.iter().map(render_email_domain_ban).collect();
-    let email_rows: String = email.0.iter().map(render_email_ban).collect();
-
-    let Some(shell) = crate::JekyllAssets::get(JEKYLL_PLUGINS_BANS_EMAIL) else {
-        error!(
-            "moderation_email: {} template missing",
-            JEKYLL_PLUGINS_BANS_EMAIL
-        );
-
-        return HttpResponse::InternalServerError().body("Moderation email template missing");
-    };
-
-    let html = String::from_utf8_lossy(&shell.data)
-        .replace("__EMAIL_DOMAIN_BAN_COUNT__", &domain.1.to_string())
-        .replace("__EMAIL_BAN_COUNT__", &email.1.to_string())
-        .replace("__BANNED_EMAIL_DOMAIN_ROWS__", &domain_rows)
-        .replace("__BANNED_EMAIL_ROWS__", &email_rows)
-        .replace(
-            "<!--EMAIL_DOMAIN_BAN_PAGER-->",
-            &render_pager(page, domain.1, PATH_EMAIL),
-        )
-        .replace(
-            "<!--EMAIL_BAN_PAGER-->",
-            &render_pager(page, email.1, PATH_EMAIL),
-        );
-
-    render_page(&html, Some(&actor.0), config)
-}
-
 fn render_user_ban(ban: &BanRow) -> String {
     render_ban_row(USER_ROW_TPL, ban, "__USER_ID__", "__USER_NAME__")
 }
@@ -359,19 +299,6 @@ fn render_grid_ban(ban: &BanRow) -> String {
 
 fn render_hardware_ban(ban: &BanRow) -> String {
     render_ban_row(HARDWARE_ROW_TPL, ban, "__HARDWARE_ID__", "__HARDWARE_ID__")
-}
-
-fn render_email_domain_ban(ban: &BanRow) -> String {
-    render_ban_row(
-        EMAIL_DOMAIN_ROW_TPL,
-        ban,
-        "__EMAIL_DOMAIN__",
-        "__EMAIL_DOMAIN__",
-    )
-}
-
-fn render_email_ban(ban: &BanRow) -> String {
-    render_ban_row(EMAIL_ROW_TPL, ban, "__EMAIL_ADDRESS__", "__EMAIL_ADDRESS__")
 }
 
 fn render_ban_row(

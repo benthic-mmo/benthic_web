@@ -4,21 +4,28 @@ title: Main
 ---
 <div class="bubble bubble--max">
   <h1>Email Ban Management</h1>
-  <div class="bubble surface-elevated wavy admin-panels">
     <section class="bubble admin-panel">
-      <h2>Create New Ban</h2> 
-      <form action="/admin/bans/create" method="POST">
-
+      <h2>Create New Ban</h2>
+      <form action="/moderation/email/bans/create" method="POST">
         <input
           type="text"
           id="ban-value"
-          name="ban_value"
-          placeholder="Enter value to ban"
+          name="value"
+          placeholder="Enter email address or domain to ban"
           required
         >
+    
+        <textarea
+          id="ban-reason"
+          name="reason"
+          placeholder="Reason for ban (optional)"
+          rows="3"
+        ></textarea>
+    
         <button type="submit">Create Ban</button>
       </form>
     </section>
+  <div class="bubble surface-elevated wavy admin-panels">
     <section class="bubble admin-panel">
       <h2>Email Domain Bans<span class="count">__EMAIL_DOMAIN_BAN_COUNT__</span></h2> 
       <div class="admin-table-head">
@@ -47,32 +54,6 @@ title: Main
     width: 100%;
     margin-left: auto;
     margin-right: auto;
-  }
-
-  .admin-panel form {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    width: 100%;
-  }
-  
-  .admin-panel form select,
-  .admin-panel form input,
-  .admin-panel form button {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .admin-panel form button {
-      flex: 0 0 30%;
-    align-self: center;
-  }
-
-  .admin-panels {
-    display: grid;
-    gap: 1.5rem;
-    padding: 5rem 1.5rem 1.5rem;
   }
 
   .admin-panel h2 {
