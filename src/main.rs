@@ -154,10 +154,17 @@ pub struct SimDatabase {
 #[derive(Debug, Deserialize, Clone)]
 pub struct Plugins {
     bans: Bans,
+    reports: Reports,
 }
 
 #[derive(Debug, Deserialize, Clone)]
 pub struct Bans {
+    enabled: bool,
+    db_path: String,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct Reports {
     enabled: bool,
     db_path: String,
 }
@@ -259,6 +266,17 @@ fn render_sidebar(viewer: Option<&UserSession>, config: web::Data<SiteConfig>) -
             .replace("<!-- PLUGIN_BANS_END -->", "")
     } else {
         s = strip_between(&s, "<!-- PLUGIN_BANS_START -->", "<!-- PLUGIN_BANS_END -->")
+    }
+    if config.plugins.reports.enabled {
+        s = s
+            .replace("<!-- PLUGIN_REPORTS_START -->", "")
+            .replace("<!-- PLUGIN_REPORTS_END -->", "")
+    } else {
+        s = strip_between(
+            &s,
+            "<!-- PLUGIN_REPORTS_START -->",
+            "<!-- PLUGIN_REPORTS_END -->",
+        )
     }
     if let Some(u) = viewer {
         s = s
@@ -569,6 +587,12 @@ async fn main() -> std::io::Result<()> {
                 .opensim_bin_path
                 .join(&site_config.plugins.bans.db_path);
             app = app.configure(plugins::bans::configure(db_path));
+        }
+        if site_config.plugins.reports.enabled {
+            let db_path = site_config
+                .opensim_bin_path
+                .join(&site_config.plugins.reports.db_path);
+            app = app.configure(plugins::reports::configure(db_path));
         }
 
         app.route("/health", web::get().to(health))

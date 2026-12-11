@@ -1,0 +1,346 @@
+---
+layout: default
+title: Abuse Reports
+---
+
+<div class="bubble bubble--max">
+  <h1>Abuse Reports</h1>
+
+  <div class="bubble surface-elevated wavy admin-panels">
+    <section class="bubble admin-panel">
+
+      <h2>
+        Submitted Reports
+        <span class="count">__REPORT_COUNT__</span>
+      </h2>
+
+      <div class="admin-table-head">
+        <span>Reporter</span>
+        <span>Category</span>
+        <span>Created</span>
+        <span>Status</span>
+        <span></span>
+      </div>
+
+      <div class="admin-rows">
+        __REPORT_ROWS__
+      </div>
+
+      <!--REPORT_PAGER-->
+
+    </section>
+  </div>
+</div>
+
+<style>
+.bubble--max {
+    max-width: 1000px;
+    width: 100%;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+.admin-panels {
+    display: grid;
+    gap: 1.5rem;
+    padding: 2rem 1.5rem 1.5rem;
+}
+
+.admin-panel h2 {
+    margin: 0 0 1rem;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: {{ site.data.settings.colors.tertiary }};
+}
+
+.admin-panel h2 .count {
+    font-weight: 400;
+    opacity: 0.6;
+    font-size: 0.9rem;
+}
+
+.admin-table-head,
+.report-row > summary {
+    display: grid;
+    grid-template-columns:
+        minmax(0, 2fr)
+        minmax(0, 1fr)
+        minmax(0, 1.4fr)
+        minmax(0, 1fr)
+        1.4rem;
+    gap: 0.75rem;
+    align-items: center;
+}
+
+.admin-table-head {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    opacity: 0.7;
+    border-bottom: 2px solid
+        {{ site.data.settings.colors.primary_lighter }};
+}
+
+.admin-rows {
+    display: flex;
+    flex-direction: column;
+}
+
+.admin-row {
+    border-bottom: 1px solid
+        {{ site.data.settings.colors.primary_lighter }};
+}
+
+.admin-row > summary {
+    padding: 0.75rem;
+    cursor: pointer;
+    list-style: none;
+    transition: background-color 0.12s ease;
+}
+
+.admin-row > summary::-webkit-details-marker {
+    display: none;
+}
+
+.admin-row > summary::before {
+    content: "▸";
+    grid-column: 5;
+    justify-self: end;
+    opacity: 0.5;
+    transition: transform 0.15s ease;
+}
+
+.admin-row[open] > summary::before {
+    transform: rotate(90deg);
+}
+
+.admin-row > summary:hover {
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.summary-name {
+    font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.summary-email {
+    opacity: 0.8;
+}
+
+.summary-login {
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Report statuses */
+
+.report-row {
+    transition: opacity 0.2s ease, background 0.2s ease;
+}
+
+/* Open: needs attention */
+.report-row.status-open {
+    border: 1px solid rgba(220, 53, 69, 0.45);
+    background: rgba(220, 53, 69, 0.07);
+}
+
+.report-row.status-open > summary {
+    background: rgba(220, 53, 69, 0.12);
+}
+
+.report-row.status-open .report-status-badge {
+    color: #dc3545;
+    background: rgba(220, 53, 69, 0.15);
+    border: 1px solid rgba(220, 53, 69, 0.4);
+}
+
+/* Reviewed: awaiting a decision */
+.report-row.status-reviewed {
+    border: 1px solid rgba(183, 121, 31, 0.4);
+    background: rgba(183, 121, 31, 0.05);
+}
+
+.report-row.status-reviewed > summary {
+    background: rgba(183, 121, 31, 0.10);
+}
+
+.report-row.status-reviewed .report-status-badge {
+    color: #b7791f;
+    background: rgba(183, 121, 31, 0.12);
+    border: 1px solid rgba(183, 121, 31, 0.3);
+}
+
+/* Actioned: moderation action taken */
+.report-row.status-actioned {
+    border: 1px solid rgba(25, 135, 84, 0.3);
+    background: rgba(25, 135, 84, 0.035);
+}
+
+.report-row.status-actioned > summary {
+    background: rgba(25, 135, 84, 0.07);
+}
+
+.report-row.status-actioned .report-status-badge {
+    color: #198754;
+    background: rgba(25, 135, 84, 0.12);
+    border: 1px solid rgba(25, 135, 84, 0.3);
+}
+
+/* Dismissed: de-emphasized */
+.report-row.status-dismissed {
+    opacity: 0.5;
+    border: 1px solid var(--border);
+    background: var(--surface-elevated);
+}
+
+.report-row.status-dismissed > summary {
+    background: var(--surface-elevated);
+}
+
+.report-row.status-dismissed .summary-name strong {
+    text-decoration: line-through;
+}
+
+.report-row.status-dismissed .report-status-badge {
+    color: var(--text-muted);
+    background: rgba(128, 128, 128, 0.10);
+    border: 1px solid var(--border);
+}
+
+.report-row.status-dismissed[open] {
+    opacity: 0.8;
+}
+
+.status-unknown .report-status-badge {
+    color: var(--text-muted);
+}
+
+/* Expanded report */
+
+.row-body {
+    padding: 0.75rem 1.25rem 1rem 2rem;
+    font-size: 0.9rem;
+}
+
+.row-body p {
+    margin: 0.3rem 0;
+    overflow-wrap: anywhere;
+}
+
+.report-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+
+.report-header h3 {
+    margin: 0;
+}
+
+.report-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.25rem 1.5rem;
+}
+
+.report-section {
+    margin-top: 1.25rem;
+}
+
+.report-section h4 {
+    margin-bottom: 0.5rem;
+}
+
+.report-section textarea {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+}
+
+.report-actions {
+    border-top: 1px dashed
+        {{ site.data.settings.colors.primary_lighter }};
+    padding-top: 0.75rem;
+}
+
+.action-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+}
+
+.muted {
+    opacity: 0.55;
+    font-size: 0.8rem;
+    margin-left: 0.35rem;
+}
+
+@media (max-width: 700px) {
+    .admin-table-head {
+        display: none;
+    }
+
+    .report-row > summary {
+        grid-template-columns: 1fr auto;
+        row-gap: 0.3rem;
+    }
+
+    .summary-name {
+        grid-column: 1;
+        grid-row: 1;
+    }
+
+    .summary-email {
+        grid-column: 1;
+        grid-row: 2;
+    }
+
+    .summary-login {
+        grid-column: 2;
+        grid-row: 2;
+        text-align: right;
+    }
+
+    .report-status-badge {
+        grid-column: 2;
+        grid-row: 1;
+        justify-self: end;
+    }
+
+    .admin-row > summary::before {
+        grid-column: 2;
+        grid-row: 3;
+        justify-self: end;
+    }
+
+    .row-body {
+        padding-left: 1rem;
+    }
+}
+
+@media (max-width: 600px) {
+    .report-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .report-header {
+        align-items: flex-start;
+    }
+
+    .action-group {
+        flex-direction: column;
+    }
+
+    .action-group form,
+    .action-group button {
+        width: 100%;
+    }
+}
+</style>
+
