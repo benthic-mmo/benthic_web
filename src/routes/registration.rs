@@ -12,8 +12,8 @@ use crate::{
     db::{self, UpsertOutcome},
     notices::{
         AppError::{
-            DbError, EmailSendFailed, InvalidEmailFormat, MissingCredentials, SignupsClosed,
-            TokenGenerationFailed, UsernameTaken,
+            DbError, EmailBanned, EmailSendFailed, InvalidEmailFormat, MissingCredentials,
+            SignupsClosed, TokenGenerationFailed, UsernameTaken,
         },
         AppInfo::{AlreadyRegistered, CheckEmail, RequestReceived},
         redirect_with_error, redirect_with_info,
@@ -46,6 +46,18 @@ pub(crate) async fn signup(
 ) -> HttpResponse {
     if !is_valid_email(&form.email) {
         return redirect_with_error(RedirectTarget::Signup, InvalidEmailFormat);
+    }
+
+    match db::is_email_banned(pool.get_ref(), &form.email).await {
+        Ok(true) => {
+            log::warn!("signup: registration attempted with banned email");
+            return redirect_with_error(RedirectTarget::Signup, EmailBanned);
+        }
+        Ok(false) => {}
+        Err(e) => {
+            log::error!("signup: failed checking email ban: {e}");
+            return redirect_with_error(RedirectTarget::Signup, DbError);
+        }
     }
 
     let first_name = form.first_name.trim();

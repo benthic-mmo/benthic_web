@@ -35,6 +35,7 @@ export const MESSAGES = {
   "invalid_id0": "The hardware ID (ID0) is invalid.",
   "invalid_grid_url": "The grid address must be a valid HTTP or HTTPS URL.",
   "email_ban_failed": "Failed to create email ban",
+  "email_banned": "The email you attempted to sign up with is banned.",
 };
 
 export const INFOS = {

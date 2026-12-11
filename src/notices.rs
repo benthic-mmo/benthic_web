@@ -53,6 +53,7 @@ macro_rules! error_table {
             (InvalidGridUrl,             "invalid_grid_url",             "The grid address must be a valid HTTP or HTTPS URL."),
 
             (FailedToCreateEmailban,     "email_ban_failed",             "Failed to create email ban"),
+            (EmailBanned,                "email_banned",                 "The email you attempted to sign up with is banned."),
         }
     };
 }

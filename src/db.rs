@@ -766,3 +766,35 @@ pub async fn delete_email_domain_ban(pool: &SqlitePool, ban_id: i64) -> Result<b
 
     Ok(result.rows_affected() == 1)
 }
+
+pub async fn is_email_banned(pool: &SqlitePool, email: &str) -> Result<bool, sqlx::Error> {
+    let email = email.trim();
+
+    let Some((_, domain)) = email.rsplit_once('@') else {
+        return Ok(false);
+    };
+
+    let banned: bool = sqlx::query_scalar(
+        "
+        SELECT EXISTS (
+            SELECT 1
+            FROM email_bans
+            WHERE email = ? COLLATE NOCASE
+              AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
+
+            UNION ALL
+
+            SELECT 1
+            FROM email_domain_bans
+            WHERE domain = ? COLLATE NOCASE
+              AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
+        )
+        ",
+    )
+    .bind(email)
+    .bind(domain)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(banned)
+}
