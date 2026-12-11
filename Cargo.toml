@@ -24,7 +24,7 @@ serde_yaml = "0.9.34"
 rand = "0.10.4"
 env_logger = "0.11.12"
 log = "0.4.35"
-sqlx = { version = "0.9.1", features = ["runtime-tokio", "sqlite", "macros", "chrono"] }
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "sqlite", "mysql", "macros", "chrono"] }
 argon2 = "0.6.0"
 chrono = "0.4.45"
 html-escape = "0.3.1"

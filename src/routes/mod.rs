@@ -1,7 +1,7 @@
-pub(crate) mod account;
-pub(crate) mod auth;
-pub(crate) mod email;
-pub(crate) mod login;
-pub(crate) mod moderation;
-pub(crate) mod password;
-pub(crate) mod registration;
+pub mod account;
+pub mod email;
+pub mod login;
+pub mod moderation;
+pub mod password;
+pub mod registration;
+pub mod routes_db;

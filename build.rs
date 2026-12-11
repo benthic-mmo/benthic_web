@@ -5,102 +5,126 @@ use std::process::Command;
 use rand::RngExt;
 
 fn main() {
-    println!("cargo:rerun-if-changed=config.yml");
-    println!("cargo:rerun-if-changed=site/_config.yml");
-    println!("cargo:rerun-if-changed=site/index.html");
-    println!("cargo:rerun-if-changed=site/_layouts");
-    println!("cargo:rerun-if-changed=site/_includes");
-    println!("cargo:rerun-if-changed=site/_data");
-    println!("cargo:rerun-if-changed=site/Gemfile");
-    println!("cargo:rerun-if-changed=src/notices.rs");
-    println!("cargo:rerun-if-changed=src/error_table.rs");
-    println!("cargo:rerun-if-changed=src/info_table.rs");
-    println!("cargo:rerun-if-changed=build.rs");
+    // these files are watched to ensure rebuild correctly generates
+    for p in [
+        "config.yml",
+        "site/_config.yml",
+        "site/index.html",
+        "site/_layouts",
+        "site/_includes",
+        "site/_data",
+        "site/Gemfile",
+        "src/notices.rs",
+        "src/error_table.rs",
+        "src/info_table.rs",
+        "build.rs",
+    ] {
+        println!("cargo:rerun-if-changed={p}");
+    }
 
     let site_dir = Path::new("site");
     let data_dir = site_dir.join("_data");
 
+    // The session key is used to ensure cookies are not tampered with and users don't escalate
+    // priveleges.
+    ensure_session_key();
+    // copy the config into jekyll
+    copy_config(&data_dir);
+    // generate the message popups in jekyll
+    generate_messages_js();
+    // ensure bundle can run
+    ensure_jekyll_bundle(site_dir);
+    // build the jekyll site on compile
+    run_jekyll_build(site_dir);
+}
+
+/// This ensures the session_key.txt exists, or generates a new one.
+/// the session key is used to prevent users from changing their permissions
+fn ensure_session_key() {
     let key_path = Path::new(".session_key.txt");
-    let _session_key = if key_path.exists() {
+    let key = if key_path.exists() {
         fs::read_to_string(key_path)
-            .expect("Failed to read session_key.txt")
+            .expect("read .session_key.txt")
             .trim()
-            .to_string()
+            .to_owned()
     } else {
         let bytes: [u8; 32] = rand::rng().random();
-        let key: String = bytes.iter().map(|b| format!("{:02x}", b)).collect();
-        fs::write(key_path, &key).expect("Failed to write session_key.txt");
+        let key: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        fs::write(key_path, &key).expect("write .session_key.txt");
         println!(
-            "cargo:warning=Generated new session_key in session_key.txt ({} chars). \
-             Add session_key.txt to .gitignore.",
+            "cargo:warning=Generated new session key in .session_key.txt ({} chars). \
+             Add it to .gitignore.",
             key.len()
         );
         key
     };
 
-    let config_contents = fs::read_to_string("config.yml").expect("Failed to read config.yml");
+    println!("cargo:rustc-env=SESSION_KEY={key}");
+}
 
-    if !data_dir.exists() {
-        fs::create_dir_all(&data_dir).expect("Failed to create site/_data");
-    }
+/// Copy the config.yml to the jekyll
+fn copy_config(data_dir: &Path) {
+    let config = fs::read_to_string("config.yml").expect("read config.yml");
+    fs::create_dir_all(data_dir).expect("create site/_data");
+    fs::write(data_dir.join("settings.yml"), config).expect("write site/_data/settings.yml");
+}
 
-    fs::write(data_dir.join("settings.yml"), &config_contents)
-        .expect("Failed to write site/_data/settings.yml");
-
-    generate_messages_js();
-
+/// ensure jekyll can build
+fn ensure_jekyll_bundle(site_dir: &Path) {
     let gemfile = site_dir.join("Gemfile");
-    let vendor_dir = site_dir.join("vendor/bundle");
-
     if !gemfile.exists() {
         fs::write(
             &gemfile,
             "source \"https://rubygems.org\"\ngem \"jekyll\"\n",
         )
-        .expect("Failed to write site/Gemfile");
+        .expect("write site/Gemfile");
     }
 
-    if !vendor_dir.exists() {
-        let cfg_status = Command::new("bundle")
+    let vendor_dir = site_dir.join("vendor/bundle");
+    if vendor_dir.exists() {
+        return;
+    }
+
+    run(
+        Command::new("bundle")
             .args(["config", "set", "--local", "path", "vendor/bundle"])
-            .current_dir(site_dir)
-            .status()
-            .expect("Failed to run `bundle config` (is ruby/bundler installed?)");
-        assert!(cfg_status.success(), "bundle config failed");
+            .current_dir(site_dir),
+        "bundle config",
+    );
 
-        let install_status = Command::new("bundle")
-            .arg("install")
-            .current_dir(site_dir)
-            .status()
-            .expect("Failed to run `bundle install`");
-        assert!(install_status.success(), "bundle install failed");
-    }
+    run(
+        Command::new("bundle").arg("install").current_dir(site_dir),
+        "bundle install",
+    );
+}
 
-    let build_status = Command::new("bundle")
-        .args(["exec", "jekyll", "build"])
-        .current_dir(site_dir)
+/// build the Jekyll site
+fn run_jekyll_build(site_dir: &Path) {
+    run(
+        Command::new("bundle")
+            .args(["exec", "jekyll", "build"])
+            .current_dir(site_dir),
+        "bundle exec jekyll build",
+    );
+}
+
+fn run(cmd: &mut Command, what: &str) {
+    let status = cmd
         .status()
-        .expect("Failed to run `bundle exec jekyll build`");
-    assert!(build_status.success(), "Jekyll build failed");
+        .unwrap_or_else(|e| panic!("failed to spawn `{what}` (is ruby/bundler installed?): {e}"));
+    assert!(status.success(), "`{what}` failed with {status}");
 }
 
-fn push_map(out: &mut String, items: &[(String, String)]) {
-    for (code, msg) in items {
-        let msg = msg.replace('\\', "\\\\").replace('"', "\\\"");
-        out.push_str(&format!("  \"{code}\": \"{msg}\",\n"));
-    }
-}
-
+/// Convert the macros in notices.rs into javascript to embed into the site.
+/// this handles showing error and info messages to the user.
 fn generate_messages_js() {
     let sources = ["src/notices.rs"];
 
-    let mut errors: Vec<(String, String)> = Vec::new();
-    let mut infos: Vec<(String, String)> = Vec::new();
+    let mut errors = Vec::new();
+    let mut infos = Vec::new();
 
     for path in sources {
-        let Ok(src) = fs::read_to_string(path) else {
-            panic!("cannot read {path}");
-        };
+        let src = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
         parse_tables(&src, path, &mut errors, &mut infos);
     }
 
@@ -121,42 +145,59 @@ fn generate_messages_js() {
     push_map(&mut js, &infos);
     js.push_str("};\n");
 
-    let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR not set"));
     fs::write(out_dir.join("messages.generated.js"), &js)
-        .expect("failed to write OUT_DIR/messages.generated.js");
+        .expect("write OUT_DIR/messages.generated.js");
 
     let assets = Path::new("site/assets");
-    fs::create_dir_all(assets).expect("failed to create site/assets");
+    fs::create_dir_all(assets).expect("create site/assets");
     fs::write(assets.join("messages.generated.js"), &js)
-        .expect("failed to write site/assets/messages.generated.js");
+        .expect("write site/assets/messages.generated.js");
 }
 
+fn push_map(out: &mut String, items: &[(String, String)]) {
+    for (code, msg) in items {
+        let msg = escape_js(msg);
+        out.push_str(&format!("  {code:?}: {msg:?},\n"));
+    }
+}
+
+/// ensure the JS is escaped
+fn escape_js(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Errors,
+    Infos,
+}
+
+/// Manually parse the errors and info enum
 fn parse_tables(
     src: &str,
     path: &str,
     errors: &mut Vec<(String, String)>,
     infos: &mut Vec<(String, String)>,
 ) {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Kind {
-        None,
-        Errors,
-        Infos,
-    }
-    let mut pending = Kind::None;
-    let mut active = Kind::None;
+    let mut pending: Option<Kind> = None;
+    let mut active: Option<Kind> = None;
 
     for (n, raw) in src.lines().enumerate() {
         let line = raw.trim();
+        let line_no = n + 1;
 
         if line.starts_with("macro_rules! error_table") {
-            pending = Kind::Errors;
-            active = Kind::None;
+            pending = Some(Kind::Errors);
+            active = None;
             continue;
         }
         if line.starts_with("macro_rules! info_table") {
-            pending = Kind::Infos;
-            active = Kind::None;
+            pending = Some(Kind::Infos);
+            active = None;
             continue;
         }
         if line == "$mac! {" || line == "$mac!{" {
@@ -164,50 +205,42 @@ fn parse_tables(
             continue;
         }
 
-        if active != Kind::None && (line == "}" || line == "};") {
-            active = Kind::None;
+        if active.is_some() && (line == "}" || line == "};") {
+            active = None;
             continue;
         }
 
-        if active == Kind::None {
-            continue;
-        }
+        let Some(kind) = active else { continue };
 
         if line.is_empty() || line.starts_with("//") || !line.starts_with('(') {
             continue;
         }
-
         if line.contains("$mac") {
             continue;
         }
-
-        let bucket = match active {
-            Kind::Errors => &mut *errors,
-            Kind::Infos => &mut *infos,
-            Kind::None => unreachable!(),
-        };
 
         let inner = line
             .strip_prefix('(')
             .and_then(|s| s.strip_suffix("),"))
             .unwrap_or_else(|| {
-                panic!(
-                    "{path}:{}: tuple must be `(Variant, \"code\", \"msg\"),`",
-                    n + 1
-                )
+                panic!("{path}:{line_no}: tuple must be `(Variant, \"code\", \"msg\"),`")
             });
+
         let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-        if parts.len() != 3 {
-            panic!("{path}:{}: expected 3 fields, got {parts:?}", n + 1);
+        let [_, code, msg] = parts.as_slice() else {
+            panic!("{path}:{line_no}: expected 3 fields, got {parts:?}");
+        };
+        let unquote = |s: &str, what: &str| {
+            s.strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or_else(|| panic!("{path}:{line_no}: {what} must be quoted"))
+                .to_owned()
+        };
+
+        let entry = (unquote(code, "code"), unquote(msg, "message"));
+        match kind {
+            Kind::Errors => errors.push(entry),
+            Kind::Infos => infos.push(entry),
         }
-        let code = parts[1]
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .unwrap_or_else(|| panic!("{path}:{}: code must be quoted", n + 1));
-        let msg = parts[2]
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .unwrap_or_else(|| panic!("{path}:{}: message must be quoted", n + 1));
-        bucket.push((code.to_string(), msg.to_string()));
     }
 }

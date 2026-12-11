@@ -1,7 +1,14 @@
+use sqlx::FromRow;
 use sqlx::SqlitePool;
 
-use crate::Permission::{self};
-use sqlx::FromRow;
+#[derive(Debug, sqlx::FromRow)]
+pub struct HypergridUser {
+    pub user_id: String,
+    pub ip: String,
+    pub id0: String,
+    pub grid: String,
+    pub last_visit: String,
+}
 
 #[derive(Debug, FromRow)]
 pub struct BanRow {
@@ -98,17 +105,6 @@ pub async fn delete_ban(pool: &SqlitePool, ban_id: i64) -> Result<bool, sqlx::Er
     Ok(result.rows_affected() == 1)
 }
 
-#[derive(Debug, sqlx::FromRow)]
-pub struct HypergridUser {
-    pub id: i64,
-    pub user_id: String,
-    pub ip: String,
-    pub id0: String,
-    pub grid: String,
-    pub created_at: String,
-    pub last_visit: String,
-}
-
 pub async fn list_hypergrid_users_page(
     pool: &SqlitePool,
     page: i64,
@@ -119,7 +115,7 @@ pub async fn list_hypergrid_users_page(
         .await?;
 
     let users = sqlx::query_as::<_, HypergridUser>(
-        "SELECT id, user_id, ip, id0, grid, created_at, last_visit
+        "SELECT user_id, ip, id0, grid, last_visit
          FROM user_log
          ORDER BY created_at DESC, id DESC
          LIMIT ?1 OFFSET ?2",

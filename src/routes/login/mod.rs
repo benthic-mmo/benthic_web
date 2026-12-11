@@ -1,13 +1,8 @@
-use actix_session::Session;
-use actix_web::{
-    HttpResponse,
-    web::{self, Form},
-};
-use serde::Deserialize;
-use sqlx::SqlitePool;
+pub mod auth;
+mod login_db;
 
 use crate::{
-    Permission, RedirectTarget, SiteConfig, UserSession, db,
+    Permission, RedirectTarget, SiteConfig, UserSession,
     notices::{
         AppError::{
             AccountDisabled, DbError, InvalidCredentials, MissingCredentials, ServerError,
@@ -16,10 +11,19 @@ use crate::{
         redirect_with_error,
     },
     routes::{
-        auth::verify_password, email::ChallengeEmailType::PasswordReset,
+        email::ChallengeEmailType::PasswordReset,
+        login::{auth::verify_password, login_db::set_last_login},
         password::issue_and_send_token,
+        routes_db::{UserRow, find_by_username},
     },
 };
+use actix_session::Session;
+use actix_web::{
+    HttpResponse,
+    web::{self, Form},
+};
+use serde::Deserialize;
+use sqlx::SqlitePool;
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.route("/login", web::post().to(login))
@@ -48,7 +52,7 @@ pub(crate) async fn login(
         return redirect_with_error(RedirectTarget::Login, MissingCredentials);
     }
 
-    let user = match db::find_by_username(pool.get_ref(), first_name, last_name).await {
+    let user = match find_by_username(pool.get_ref(), first_name, last_name).await {
         Ok(Some(u)) => u,
         Ok(None) => return redirect_with_error(RedirectTarget::Login, InvalidCredentials),
         Err(e) => {
@@ -90,7 +94,7 @@ pub(crate) async fn login(
         return redirect_with_error(RedirectTarget::Login, SessionError);
     }
 
-    if let Err(e) = db::set_last_login(pool.get_ref(), user.id).await {
+    if let Err(e) = set_last_login(pool.get_ref(), user.id).await {
         // Non-fatal: the user is logged in, we just missed the audit timestamp.
         log::error!("login: set_last_login failed: {e}, user_id={}", user.id);
     }
@@ -101,7 +105,7 @@ pub(crate) async fn login(
 }
 
 async fn reissue_verification(
-    user: &db::UserRow,
+    user: &UserRow,
     cfg: &web::Data<SiteConfig>,
     token_key: &str,
     pool: &SqlitePool,

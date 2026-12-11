@@ -1,16 +1,37 @@
 use anyhow::{Context, Result, bail};
 use rand::{RngExt, distr::Alphanumeric};
-use std::thread;
-use std::time::{Duration, Instant};
 use std::{
-    fs,
+    fs::{self, OpenOptions},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
-use crate::SimDatabase;
+use crate::{OpensimPaths, SimDatabase};
 
-pub fn initialize_ini(opensim_path: &Path, grid_url: &String) -> Result<()> {
+/// currently unused.
+/// these can be used to kill the managed processes.
+pub struct OpenSimProcesses {
+    pub _database: Option<ManagedDatabase>,
+    pub _robust: Child,
+    pub _opensim: Child,
+}
+
+const ROBUST_INI: &str = "Robust.ini";
+const OPENSIM_INI: &str = "OpenSim.ini";
+
+/// This generates a local db.
+/// ignores the config you have in your cfg unless set.
+const DATABASE_NAME: &str = "opensim";
+const DATABASE_HOST: &str = "127.0.0.1";
+const DATABASE_PORT: u16 = 3307;
+const DATABASE_USER: &str = "opensim";
+
+const DATABASE_START_TIMEOUT: Duration = Duration::from_secs(30);
+const DATABASE_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+pub fn initialize_ini(opensim_path: &Path, grid_url: &str) -> Result<()> {
     if !opensim_path.is_dir() {
         bail!(
             "OpenSim directory does not exist: {}",
@@ -18,30 +39,32 @@ pub fn initialize_ini(opensim_path: &Path, grid_url: &String) -> Result<()> {
         );
     }
 
-    let robust_ini = opensim_path.join("Robust.ini");
-    let robust_example = opensim_path.join("Robust.HG.ini.example");
+    ensure_ini(
+        &opensim_path.join(ROBUST_INI),
+        &opensim_path.join("Robust.HG.ini.example"),
+    )?;
 
-    let opensim_ini = opensim_path.join("OpenSim.ini");
-    let opensim_example = opensim_path.join("OpenSim.ini.example");
+    ensure_ini(
+        &opensim_path.join(OPENSIM_INI),
+        &opensim_path.join("OpenSim.ini.example"),
+    )?;
 
-    ensure_ini(&robust_ini, &robust_example)?;
-    ensure_ini(&opensim_ini, &opensim_example)?;
+    let password = generate_password();
+    let gatekeeper = format!("\"{}\"", grid_url.replace(":8003", ":8002"));
 
-    let password: String = rand::rng()
-        .sample_iter(&Alphanumeric)
-        .take(32)
-        .map(char::from)
-        .collect();
+    for (filename, port) in [(ROBUST_INI, "8004"), (OPENSIM_INI, "8005")] {
+        let ini = opensim_path.join(filename);
 
-    for (ini, port) in [(&robust_ini, "8004"), (&opensim_ini, "8005")] {
-        update_ini_setting(ini, "Network", "ConsoleUser", "\"benthic\"")?;
-        update_ini_setting(ini, "Network", "ConsolePass", &format!("\"{password}\""))?;
-        update_ini_setting(ini, "Network", "ConsolePort", port)?;
-        update_ini_setting(ini, "Startup", "console", "rest")?;
+        update_ini_setting(&ini, "Network", "ConsoleUser", "\"benthic\"")?;
+        update_ini_setting(&ini, "Network", "ConsolePass", &format!("\"{password}\""))?;
+        update_ini_setting(&ini, "Network", "ConsolePort", port)?;
+        update_ini_setting(&ini, "Startup", "console", "rest")?;
     }
 
-    let gatekeeper = format!("\"{}\"", grid_url.replace(":8003", ":8002"));
+    let robust_ini = opensim_path.join(ROBUST_INI);
+
     update_ini_setting(&robust_ini, "Hypergrid", "GatekeeperURI", &gatekeeper)?;
+
     update_ini_setting(&robust_ini, "Hypergrid", "HomeURI", &gatekeeper)?;
 
     set_robust_log_level(opensim_path, "DEBUG")?;
@@ -49,82 +72,12 @@ pub fn initialize_ini(opensim_path: &Path, grid_url: &String) -> Result<()> {
     Ok(())
 }
 
-fn set_robust_log_level(opensim_path: &Path, level: &str) -> Result<()> {
-    // Robust runs as `dotnet Robust.dll`, so the config file is `Robust.dll.config`.
-    // Some distributions ship `Robust.exe.config` instead; accept either.
-    let candidates = ["Robust.dll.config", "Robust.exe.config"];
-
-    let config_path = candidates
-        .iter()
-        .map(|name| opensim_path.join(name))
-        .find(|path| path.is_file())
-        .with_context(|| {
-            format!(
-                "Neither Robust.dll.config nor Robust.exe.config found in {}",
-                opensim_path.display()
-            )
-        })?;
-
-    let contents = fs::read_to_string(&config_path)
-        .with_context(|| format!("Failed to read {}", config_path.display()))?;
-
-    let updated = replace_root_level(&contents, level);
-
-    if updated != contents {
-        backup_ini(&config_path)?;
-
-        fs::write(&config_path, updated)
-            .with_context(|| format!("Failed to update {}", config_path.display()))?;
-    }
-
-    Ok(())
-}
-
-fn replace_root_level(contents: &str, level: &str) -> String {
-    let mut result = String::with_capacity(contents.len());
-
-    let mut in_root = false;
-    let mut depth: i32 = 0;
-
-    for line in contents.lines() {
-        let trimmed = line.trim();
-
-        let opens_root = trimmed.starts_with("<root>")
-            || (trimmed.starts_with("<root ") && !trimmed.starts_with("<root/>"));
-        let closes_root = trimmed.starts_with("</root>");
-
-        if opens_root {
-            in_root = true;
-            depth = 1;
-        } else if in_root && trimmed.starts_with('<') && !trimmed.starts_with("</") {
-            depth += 1;
-        } else if in_root && trimmed.starts_with("</") {
-            depth -= 1;
-        }
-
-        let is_level = in_root
-            && depth == 1
-            && (trimmed.starts_with("<level ") || trimmed.starts_with("<level/>"));
-
-        if is_level {
-            let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
-            result.push_str(&format!("{indent}<level value=\"{level}\" />\n"));
-        } else {
-            result.push_str(line);
-            result.push('\n');
-        }
-
-        if closes_root {
-            in_root = false;
-            depth = 0;
-        }
-    }
-
-    if !contents.ends_with('\n') && result.ends_with('\n') {
-        result.pop();
-    }
-
-    result
+fn generate_password() -> String {
+    rand::rng()
+        .sample_iter(&Alphanumeric)
+        .take(32)
+        .map(char::from)
+        .collect()
 }
 
 fn ensure_ini(destination: &Path, example: &Path) -> Result<()> {
@@ -147,129 +100,243 @@ fn ensure_ini(destination: &Path, example: &Path) -> Result<()> {
     Ok(())
 }
 
-fn update_ini_setting(ini_path: &Path, section: &str, key: &str, value: &str) -> Result<()> {
-    let contents = fs::read_to_string(ini_path)
-        .with_context(|| format!("Failed to read {}", ini_path.display()))?;
+fn update_ini_setting(path: &Path, section: &str, key: &str, value: &str) -> Result<()> {
+    update_ini(path, |lines| {
+        upsert_ini_key(lines, section, key, value);
+    })
+}
+
+fn update_ini(path: &Path, update: impl FnOnce(&mut Vec<String>)) -> Result<()> {
+    let contents =
+        fs::read_to_string(path).with_context(|| format!("Failed to read {}", path.display()))?;
 
     let mut lines: Vec<String> = contents.lines().map(String::from).collect();
 
-    let section_start = lines
-        .iter()
-        .position(|line| line.trim().eq_ignore_ascii_case(&format!("[{section}]")));
+    update(&mut lines);
 
-    let start = match section_start {
+    let updated = lines.join("\n") + "\n";
+
+    if updated == contents {
+        return Ok(());
+    }
+
+    backup_ini(path)?;
+
+    fs::write(path, updated).with_context(|| format!("Failed to update {}", path.display()))?;
+
+    Ok(())
+}
+
+fn upsert_ini_key(lines: &mut Vec<String>, section: &str, key: &str, value: &str) {
+    let section_header = format!("[{section}]");
+
+    let start = match lines
+        .iter()
+        .position(|line| line.trim().eq_ignore_ascii_case(&section_header))
+    {
         Some(start) => start,
         None => {
             lines.push(String::new());
-            lines.push(format!("[{section}]"));
+            lines.push(section_header);
             lines.len() - 1
         }
     };
 
-    let end = lines[start + 1..]
-        .iter()
-        .position(|line| line.trim().starts_with('['))
-        .map(|offset| start + 1 + offset)
-        .unwrap_or(lines.len());
-
-    let mut found = false;
+    let mut end = find_section_end(lines, start);
     let mut index = start + 1;
+    let mut found = false;
 
     while index < end {
         let trimmed = lines[index].trim();
 
-        if !trimmed.starts_with(';')
+        let matches = !trimmed.starts_with(';')
             && !trimmed.starts_with('#')
-            && let Some((existing_key, _)) = trimmed.split_once('=')
-            && existing_key.trim().eq_ignore_ascii_case(key)
-        {
-            if !found {
-                lines[index] = format!("{key} = {value}");
-                found = true;
-            } else {
+            && trimmed
+                .split_once('=')
+                .is_some_and(|(existing, _)| existing.trim().eq_ignore_ascii_case(key));
+
+        if matches {
+            if found {
                 lines.remove(index);
+                end -= 1;
                 continue;
             }
+
+            lines[index] = format!("{key} = {value}");
+            found = true;
         }
 
         index += 1;
     }
 
     if !found {
-        lines.insert(index, format!("{key} = {value}"));
+        lines.insert(end, format!("{key} = {value}"));
     }
+}
 
-    let updated = lines.join("\n") + "\n";
+fn find_section_end(lines: &[String], start: usize) -> usize {
+    lines[start + 1..]
+        .iter()
+        .position(|line| line.trim().starts_with('['))
+        .map(|offset| start + 1 + offset)
+        .unwrap_or(lines.len())
+}
 
-    if updated != contents {
-        backup_ini(ini_path)?;
+fn backup_ini(path: &Path) -> Result<()> {
+    let backup = path.with_extension(format!(
+        "{}.bak",
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default()
+    ));
 
-        fs::write(ini_path, updated)
-            .with_context(|| format!("Failed to update {}", ini_path.display()))?;
+    if !backup.exists() {
+        fs::copy(path, &backup).with_context(|| format!("Failed to back up {}", path.display()))?;
     }
 
     Ok(())
 }
 
-fn backup_ini(ini_path: &Path) -> Result<()> {
-    let backup_path = PathBuf::from(format!("{}.bak", ini_path.display()));
+fn set_robust_log_level(opensim_path: &Path, level: &str) -> Result<()> {
+    let config = ["Robust.dll.config", "Robust.exe.config"]
+        .iter()
+        .map(|name| opensim_path.join(name))
+        .find(|path| path.is_file())
+        .with_context(|| {
+            format!(
+                "Neither Robust.dll.config nor Robust.exe.config found in {}",
+                opensim_path.display()
+            )
+        })?;
 
-    if !backup_path.exists() {
-        fs::copy(ini_path, &backup_path)
-            .with_context(|| format!("Failed to back up {}", ini_path.display()))?;
+    update_file(&config, |contents| replace_root_level(contents, level))
+}
+
+fn update_file(path: &Path, update: impl FnOnce(&str) -> String) -> Result<()> {
+    let contents =
+        fs::read_to_string(path).with_context(|| format!("Failed to read {}", path.display()))?;
+
+    let updated = update(&contents);
+
+    if updated == contents {
+        return Ok(());
     }
+
+    backup_ini(path)?;
+
+    fs::write(path, updated).with_context(|| format!("Failed to update {}", path.display()))?;
 
     Ok(())
 }
 
-fn configure_database_ini(opensim_path: &Path, source: DatabaseSource) -> Result<()> {
+fn replace_root_level(contents: &str, level: &str) -> String {
+    let mut result = String::with_capacity(contents.len());
+
+    let mut in_root = false;
+    let mut depth = 0;
+
+    for line in contents.lines() {
+        let trimmed = line.trim();
+
+        let opens_root = trimmed.starts_with("<root>")
+            || (trimmed.starts_with("<root ") && !trimmed.starts_with("<root/>"));
+
+        let closes_root = trimmed.starts_with("</root>");
+
+        if opens_root {
+            in_root = true;
+            depth = 1;
+        } else if in_root && trimmed.starts_with('<') && !trimmed.starts_with("</") {
+            depth += 1;
+        } else if in_root && trimmed.starts_with("</") {
+            depth -= 1;
+        }
+
+        let is_level = in_root
+            && depth == 1
+            && (trimmed.starts_with("<level ") || trimmed.starts_with("<level/>"));
+
+        if is_level {
+            let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+
+            result.push_str(&format!("{indent}<level value=\"{level}\" />\n"));
+        } else {
+            result.push_str(line);
+            result.push('\n');
+        }
+
+        if closes_root {
+            in_root = false;
+            depth = 0;
+        }
+    }
+
+    if !contents.ends_with('\n') && result.ends_with('\n') {
+        result.pop();
+    }
+
+    result
+}
+
+enum DatabaseSource<'a> {
+    Managed(&'a ManagedDatabase),
+    External(&'a SimDatabase),
+}
+
+fn configure_database_ini(opensim_path: &Path, source: DatabaseSource<'_>) -> Result<()> {
     let connection_string = match source {
         DatabaseSource::Managed(db) => format!(
-            "\"Data Source=127.0.0.1;Port=3307;Database=opensim;User ID={};Password={};Old Guids=true;SslMode=None;\"",
+            "\"Data Source={DATABASE_HOST};Port={DATABASE_PORT};Database={DATABASE_NAME};User ID={};Password={};Old Guids=true;SslMode=None;\"",
             db.username, db.password,
         ),
+
         DatabaseSource::External(db) => format!(
-            "\"Data Source={};Port={};Database=opensim;User ID={};Password={};Old Guids=true;SslMode=None;\"",
+            "\"Data Source={};Port={};Database={DATABASE_NAME};User ID={};Password={};Old Guids=true;SslMode=None;\"",
             db.url, db.port, db.username, db.password,
         ),
     };
 
-    for filename in ["Robust.ini", "OpenSim.ini"] {
+    for filename in [ROBUST_INI, OPENSIM_INI] {
         let ini = opensim_path.join(filename);
 
-        update_ini_setting(
-            &ini,
-            "DatabaseService",
-            "StorageProvider",
-            "\"OpenSim.Data.MySQL.dll\"",
-        )?;
+        update_ini(&ini, |lines| {
+            upsert_ini_key(
+                lines,
+                "DatabaseService",
+                "StorageProvider",
+                "\"OpenSim.Data.MySQL.dll\"",
+            );
 
-        update_ini_setting(
-            &ini,
-            "DatabaseService",
-            "ConnectionString",
-            &connection_string,
-        )?;
+            upsert_ini_key(
+                lines,
+                "DatabaseService",
+                "ConnectionString",
+                &connection_string,
+            );
+        })?;
     }
 
     Ok(())
 }
 
 pub fn initialize_opensim(
-    opensim_path: &Path,
-    database_path: &Path,
+    opensim_paths: &OpensimPaths,
     external_db: Option<&SimDatabase>,
 ) -> Result<OpenSimProcesses> {
-    if !opensim_path.is_dir() {
-        bail!(
-            "OpenSim directory does not exist: {}",
-            opensim_path.display()
-        );
+    let bin_path = &opensim_paths.bin_path;
+
+    if !bin_path.is_dir() {
+        bail!("OpenSim directory does not exist: {}", bin_path.display());
     }
 
     let managed_database = match external_db {
         Some(_) => None,
         None => {
+            let database_path = opensim_paths
+                .database_path
+                .as_deref()
+                .context("Managed database path is not configured")?;
+
             let db = initialize_database(database_path)?;
             log::info!("MariaDB socket: {}", db.socket.display());
             log::info!("MariaDB PID: {}", db.child.id());
@@ -277,36 +344,26 @@ pub fn initialize_opensim(
         }
     };
 
-    match (&managed_database, external_db) {
-        (Some(db), None) => configure_database_ini(opensim_path, DatabaseSource::Managed(db))?,
-        (None, Some(db)) => configure_database_ini(opensim_path, DatabaseSource::External(db))?,
-        _ => unreachable!("managed_database and external_db are mutually exclusive"),
-    }
+    let source = match (&managed_database, external_db) {
+        (Some(db), None) => DatabaseSource::Managed(db),
+        (None, Some(db)) => DatabaseSource::External(db),
+        _ => bail!("Invalid database configuration"),
+    };
 
-    let log_dir = opensim_path.join("logs");
-    fs::create_dir_all(&log_dir)?;
+    configure_database_ini(bin_path, source)?;
 
-    let robust_log = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(log_dir.join("robust.log"))
-        .context("Failed to open ROBUST log")?;
+    let log_dir = bin_path.join("logs");
+    fs::create_dir_all(&log_dir).context("Failed to create OpenSim log directory")?;
 
+    let robust_log = open_log(&log_dir.join("robust.log"))?;
     let robust_stderr = robust_log.try_clone()?;
 
-    let opensim_log = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(log_dir.join("opensim.log"))
-        .context("Failed to open OpenSim log")?;
-
+    let opensim_log = open_log(&log_dir.join("opensim.log"))?;
     let opensim_stderr = opensim_log.try_clone()?;
 
     let robust = Command::new("dotnet")
         .arg("Robust.dll")
-        .current_dir(opensim_path)
+        .current_dir(bin_path)
         .stdin(Stdio::null())
         .stdout(Stdio::from(robust_log))
         .stderr(Stdio::from(robust_stderr))
@@ -314,43 +371,42 @@ pub fn initialize_opensim(
         .context("Failed to start ROBUST")?;
 
     let opensim = match Command::new("./opensim.sh")
-        .current_dir(opensim_path)
+        .current_dir(bin_path)
         .stdin(Stdio::null())
         .stdout(Stdio::from(opensim_log))
         .stderr(Stdio::from(opensim_stderr))
         .spawn()
     {
         Ok(child) => child,
-        Err(e) => {
-            let mut robust = robust;
-            let _ = robust.kill();
-            let _ = robust.wait();
+        Err(error) => {
+            stop_process(robust);
 
-            return Err(e).context("Failed to start OpenSim simulator");
+            return Err(error).context("Failed to start OpenSim simulator");
         }
     };
 
     Ok(OpenSimProcesses {
-        database: managed_database,
-        robust,
-        opensim,
+        _database: managed_database,
+        _robust: robust,
+        _opensim: opensim,
     })
 }
 
-impl Drop for ManagedDatabase {
-    fn drop(&mut self) {
-        let _ = Command::new("mariadb-admin")
-            .arg(format!("--socket={}", self.socket.display()))
-            .arg("--user=root")
-            .arg("shutdown")
-            .status();
+fn open_log(path: &Path) -> Result<fs::File> {
+    OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(path)
+        .with_context(|| format!("Failed to open log file {}", path.display()))
+}
 
-        if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-        }
-
-        let _ = self.child.wait();
+fn stop_process(mut child: Child) {
+    if child.try_wait().ok().flatten().is_none() {
+        let _ = child.kill();
     }
+
+    let _ = child.wait();
 }
 
 pub struct ManagedDatabase {
@@ -360,15 +416,27 @@ pub struct ManagedDatabase {
     password: String,
 }
 
-enum DatabaseSource<'a> {
-    Managed(&'a ManagedDatabase),
-    External(&'a SimDatabase),
-}
+impl Drop for ManagedDatabase {
+    fn drop(&mut self) {
+        let running = match self.child.try_wait() {
+            Ok(Some(_)) => false,
+            Ok(None) | Err(_) => true,
+        };
 
-pub struct OpenSimProcesses {
-    pub database: Option<ManagedDatabase>,
-    pub robust: Child,
-    pub opensim: Child,
+        if running {
+            let _ = Command::new("mariadb-admin")
+                .arg(format!("--socket={}", self.socket.display()))
+                .arg("--user=root")
+                .arg("shutdown")
+                .status();
+        }
+
+        if running && self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+        }
+
+        let _ = self.child.wait();
+    }
 }
 
 pub fn initialize_database(database_path: &Path) -> Result<ManagedDatabase> {
@@ -376,41 +444,18 @@ pub fn initialize_database(database_path: &Path) -> Result<ManagedDatabase> {
     let run_dir = database_path.join("run");
     let log_dir = database_path.join("logs");
 
-    fs::create_dir_all(&data_dir)?;
-    fs::create_dir_all(&run_dir)?;
-    fs::create_dir_all(&log_dir)?;
+    for directory in [&data_dir, &run_dir, &log_dir] {
+        fs::create_dir_all(directory)
+            .with_context(|| format!("Failed to create {}", directory.display()))?;
+    }
 
     let socket = run_dir.join("mariadb.sock");
     let pid_file = run_dir.join("mariadb.pid");
     let error_log = log_dir.join("mariadb.log");
 
-    if !data_dir.join("mysql").is_dir() {
-        let output = Command::new("/usr/bin/mariadb-install-db")
-            .arg("--no-defaults")
-            .arg(format!("--datadir={}", data_dir.display()))
-            .arg("--auth-root-authentication-method=normal")
-            .arg("--skip-test-db")
-            .output()
-            .context(
-                "Could not execute /usr/bin/mariadb-install-db. Is mariadb-server installed?",
-            )?;
+    initialize_mariadb_data(&data_dir)?;
 
-        if !output.status.success() {
-            bail!(
-                "MariaDB initialization failed ({}): {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-    }
-
-    let username = "opensim".to_string();
-
-    let password: String = rand::rng()
-        .sample_iter(&Alphanumeric)
-        .take(32)
-        .map(char::from)
-        .collect();
+    let password = generate_password();
 
     let child = Command::new("mariadbd")
         .arg(format!("--datadir={}", data_dir.display()))
@@ -418,7 +463,7 @@ pub fn initialize_database(database_path: &Path) -> Result<ManagedDatabase> {
         .arg(format!("--pid-file={}", pid_file.display()))
         .arg(format!("--log-error={}", error_log.display()))
         .arg("--bind-address=127.0.0.1")
-        .arg("--port=3307")
+        .arg(format!("--port={DATABASE_PORT}"))
         .arg("--skip-name-resolve")
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
@@ -429,15 +474,38 @@ pub fn initialize_database(database_path: &Path) -> Result<ManagedDatabase> {
     let mut database = ManagedDatabase {
         child,
         socket,
-        username,
+        username: DATABASE_USER.to_string(),
         password,
     };
 
     wait_for_database(&mut database)?;
-
     configure_database(&database)?;
 
     Ok(database)
+}
+
+fn initialize_mariadb_data(data_dir: &Path) -> Result<()> {
+    if data_dir.join("mysql").is_dir() {
+        return Ok(());
+    }
+
+    let output = Command::new("/usr/bin/mariadb-install-db")
+        .arg("--no-defaults")
+        .arg(format!("--datadir={}", data_dir.display()))
+        .arg("--auth-root-authentication-method=normal")
+        .arg("--skip-test-db")
+        .output()
+        .context("Could not execute /usr/bin/mariadb-install-db. Is mariadb-server installed?")?;
+
+    if !output.status.success() {
+        bail!(
+            "MariaDB initialization failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    Ok(())
 }
 
 fn wait_for_database(database: &mut ManagedDatabase) -> Result<()> {
@@ -448,47 +516,44 @@ fn wait_for_database(database: &mut ManagedDatabase) -> Result<()> {
             bail!("MariaDB exited during startup");
         }
 
-        let result = Command::new("mariadb-admin")
+        let ready = Command::new("mariadb-admin")
             .arg(format!("--socket={}", database.socket.display()))
             .arg("--user=root")
             .arg("ping")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .status()
+            .is_ok_and(|status| status.success());
 
-        if result.is_ok_and(|status| status.success()) {
+        if ready {
             return Ok(());
         }
 
-        if start.elapsed() > Duration::from_secs(30) {
+        if start.elapsed() >= DATABASE_START_TIMEOUT {
             bail!("MariaDB did not become ready within 30 seconds");
         }
 
-        thread::sleep(Duration::from_millis(500));
+        thread::sleep(DATABASE_POLL_INTERVAL);
     }
 }
 
 fn configure_database(database: &ManagedDatabase) -> Result<()> {
     let sql = format!(
         "
-        CREATE DATABASE IF NOT EXISTS opensim;
+        CREATE DATABASE IF NOT EXISTS {DATABASE_NAME};
 
-        CREATE USER IF NOT EXISTS '{}'@'127.0.0.1'
-        IDENTIFIED BY '{}';
+        CREATE USER IF NOT EXISTS '{DATABASE_USER}'@'{DATABASE_HOST}'
+        IDENTIFIED BY '{password}';
 
-        ALTER USER '{}'@'127.0.0.1'
-        IDENTIFIED BY '{}';
+        ALTER USER '{DATABASE_USER}'@'{DATABASE_HOST}'
+        IDENTIFIED BY '{password}';
 
-        GRANT ALL PRIVILEGES ON opensim.*
-        TO '{}'@'127.0.0.1';
+        GRANT ALL PRIVILEGES ON {DATABASE_NAME}.*
+        TO '{DATABASE_USER}'@'{DATABASE_HOST}';
 
         FLUSH PRIVILEGES;
         ",
-        database.username,
-        database.password,
-        database.username,
-        database.password,
-        database.username,
+        password = database.password,
     );
 
     let status = Command::new("mariadb")

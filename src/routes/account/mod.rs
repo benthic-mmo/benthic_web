@@ -1,3 +1,5 @@
+mod account_db;
+
 use actix_session::Session;
 use actix_web::{
     HttpResponse,
@@ -11,7 +13,6 @@ use validator_rs::is_valid_email;
 
 use crate::{
     RedirectTarget, SiteConfig, UserSession,
-    db::{self, get_grid_principal_id},
     grid::accounts::{opensim_delete_account, opensim_set_password, opensim_update_email},
     notices::{
         AppError::{
@@ -24,8 +25,13 @@ use crate::{
         redirect_with_error, redirect_with_info,
     },
     routes::{
-        auth::{self, TokenError, hash_password, verify_password},
+        account::account_db::{
+            commit_email_change, email_taken_by_other, mark_for_deletion, set_pending_email,
+            update_password,
+        },
         email::{ChallengeEmailType::PasswordReset, send_challenge_email},
+        login::auth::{TokenError, hash_password, resolve_token, verify_password},
+        routes_db::{UserRow, find_by_username, get_grid_principal_id},
     },
 };
 
@@ -48,12 +54,12 @@ async fn authenticate(
     pool: &SqlitePool,
     session: &Session,
     password: &str,
-) -> Result<Option<db::UserRow>, sqlx::Error> {
+) -> Result<Option<UserRow>, sqlx::Error> {
     let Some(current) = viewer(session) else {
         return Ok(None);
     };
 
-    let user = match db::find_by_username(pool, &current.first_name, &current.last_name).await? {
+    let user = match find_by_username(pool, &current.first_name, &current.last_name).await? {
         Some(u) => u,
         None => return Ok(None),
     };
@@ -70,19 +76,11 @@ async fn authenticate(
 }
 
 #[derive(Deserialize)]
-pub(crate) struct NameForm {
-    pub first_name: String,
-    pub last_name: String,
-    pub password: String,
-}
-
-#[derive(Deserialize)]
 pub(crate) struct EmailForm {
     pub email_1: String,
     pub email_2: String,
     pub password: String,
 }
-
 pub(crate) async fn change_email(
     form: Form<EmailForm>,
     session: Session,
@@ -120,7 +118,7 @@ pub(crate) async fn change_email(
         return redirect_with_info(RedirectTarget::AccountEmail, CheckEmail);
     }
 
-    match db::email_taken_by_other(pool.get_ref(), new_email, user.id).await {
+    match email_taken_by_other(pool.get_ref(), new_email, user.id).await {
         Ok(true) => return redirect_with_error(RedirectTarget::AccountEmail, EmailTaken),
         Ok(false) => {}
         Err(e) => {
@@ -147,7 +145,7 @@ pub(crate) async fn change_email(
         }
     };
 
-    match db::set_pending_email(pool.get_ref(), user.id, new_email, &token).await {
+    match set_pending_email(pool.get_ref(), user.id, new_email, &token).await {
         Ok(true) => {}
         Ok(false) => {
             error!(
@@ -227,7 +225,7 @@ pub(crate) async fn change_password(
         }
     };
 
-    match db::update_password(pool.get_ref(), user.id, &new_hash).await {
+    match update_password(pool.get_ref(), user.id, &new_hash).await {
         Ok(true) => {}
         Ok(false) => {
             error!(
@@ -273,24 +271,23 @@ pub(crate) async fn change_password(
 }
 
 #[derive(Deserialize)]
-pub(crate) struct EmailConfirmQuery {
+pub(crate) struct EmailConfirmForm {
     pub token: String,
 }
 pub(crate) async fn confirm_email_change(
-    query: web::Query<EmailConfirmQuery>,
+    query: web::Query<EmailConfirmForm>,
     pool: web::Data<SqlitePool>,
     token_key: web::Data<String>,
     client: web::Data<Client>,
     config: web::Data<SiteConfig>,
 ) -> HttpResponse {
-    let user = match auth::resolve_token(pool.get_ref(), &query.token, token_key.get_ref().clone())
-        .await
+    let user = match resolve_token(pool.get_ref(), &query.token, token_key.get_ref().clone()).await
     {
         Ok(Some(u)) => u,
         Ok(None) => {
             return redirect_with_error(RedirectTarget::AccountEmail, InvalidOrExpiredToken);
         }
-        Err(TokenError::Invalid(_)) => {
+        Err(TokenError::Invalid) => {
             return redirect_with_error(RedirectTarget::AccountEmail, InvalidOrExpiredToken);
         }
         Err(TokenError::Db(e)) => {
@@ -299,7 +296,7 @@ pub(crate) async fn confirm_email_change(
         }
     };
 
-    match db::commit_email_change(pool.get_ref(), user.id).await {
+    match commit_email_change(pool.get_ref(), user.id).await {
         Ok(Some(new_email)) => {
             if let Err(e) = opensim_update_email(&client, &pool, &config, user.id, &new_email).await
             {
@@ -356,23 +353,14 @@ pub(crate) async fn delete_account(
         return redirect_with_error(RedirectTarget::AccountDelete, FailedToDeleteSimAccount);
     }
 
-    match sqlx::query(
-        "UPDATE users
-         SET enabled = 0,
-             mark_for_deletion = unixepoch()
-         WHERE id = ?",
-    )
-    .bind(user.id)
-    .execute(pool.get_ref())
-    .await
-    {
-        Ok(result) if result.rows_affected() == 1 => {
+    match mark_for_deletion(pool.get_ref(), user.id).await {
+        Ok(true) => {
             info!(
                 "delete_account: user {} marked for deletion; website and OpenSim logins disabled",
                 user.id
             );
         }
-        Ok(_) => {
+        Ok(false) => {
             error!(
                 "delete_account: UPDATE affected != 1 rows for user {}",
                 user.id

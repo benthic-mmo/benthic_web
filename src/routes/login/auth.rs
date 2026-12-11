@@ -1,4 +1,4 @@
-use crate::db::{self, UserRow};
+use crate::routes::routes_db::{UserRow, find_by_token};
 use crate::{Permission, RedirectTarget, UserSession};
 use actix_session::SessionExt;
 use actix_web::HttpResponse;
@@ -29,7 +29,7 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
 
 #[derive(Debug)]
 pub enum TokenError {
-    Invalid(String),
+    Invalid,
     Db(sqlx::Error),
 }
 
@@ -38,31 +38,32 @@ pub async fn resolve_token(
     token: &str,
     secret: String,
 ) -> Result<Option<UserRow>, TokenError> {
-    confirm_email::validate_token(token.to_owned(), secret)
-        .map_err(|e| TokenError::Invalid(e.to_string()))?;
-    db::find_by_token(pool, token).await.map_err(TokenError::Db)
+    confirm_email::validate_token(token.to_owned(), secret).map_err(|_| TokenError::Invalid)?;
+    find_by_token(pool, token).await.map_err(TokenError::Db)
 }
 
-pub struct RequireAdmin(pub UserSession);
-impl FromRequest for RequireAdmin {
-    type Error = Error;
-    type Future = Ready<Result<Self, Self::Error>>;
-
-    fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
-        let session = req.get_session();
-        let user = session
-            .get::<UserSession>("user")
-            .ok()
-            .flatten()
-            .filter(|u| u.logged_in && u.verified);
-
-        match user {
-            Some(u) if u.permissions.at_least(Permission::Admin) => ready(Ok(RequireAdmin(u))),
-            Some(_) => ready(Err(ErrorForbidden("admin required"))),
-            None => ready(Err(actix_web::error::ErrorUnauthorized("login required"))),
-        }
-    }
-}
+// TODO: currently nothing requires admin, but it will
+//
+//pub struct RequireAdmin(pub UserSession);
+//impl FromRequest for RequireAdmin {
+//    type Error = Error;
+//    type Future = Ready<Result<Self, Self::Error>>;
+//
+//    fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
+//        let session = req.get_session();
+//        let user = session
+//            .get::<UserSession>("user")
+//            .ok()
+//            .flatten()
+//            .filter(|u| u.logged_in && u.verified);
+//
+//        match user {
+//            Some(u) if u.permissions.at_least(Permission::Admin) => ready(Ok(RequireAdmin(u))),
+//            Some(_) => ready(Err(ErrorForbidden("admin required"))),
+//            None => ready(Err(actix_web::error::ErrorUnauthorized("login required"))),
+//        }
+//    }
+//}
 
 pub struct RequireModerator(pub UserSession);
 impl FromRequest for RequireModerator {

@@ -1,3 +1,5 @@
+mod password_db;
+
 use actix_session::Session;
 use actix_web::{
     HttpResponse,
@@ -10,7 +12,7 @@ use sqlx::SqlitePool;
 use thiserror::Error;
 
 use crate::{
-    Permission, RedirectTarget, SiteConfig, UserSession, db,
+    Permission, RedirectTarget, SiteConfig, UserSession,
     grid::accounts::opensim_create_account,
     notices::{
         AppError::{
@@ -21,8 +23,12 @@ use crate::{
         redirect_with_error, redirect_with_info,
     },
     routes::{
-        auth::{self, TokenError, hash_password},
         email::{ChallengeEmailType, EmailError, send_challenge_email},
+        login::auth::{TokenError, hash_password, resolve_token},
+        password::password_db::{
+            set_verification_token, set_verification_token_any, verify_user_and_set_password,
+        },
+        routes_db::UserRow,
     },
 };
 
@@ -47,7 +53,7 @@ pub(crate) enum IssueTokenError {
 pub(crate) async fn issue_and_send_token(
     cfg: &SiteConfig,
     pool: &SqlitePool,
-    user: &db::UserRow,
+    user: &UserRow,
     token_key: &str,
     url_path: &str,
     allow_verified: bool,
@@ -57,9 +63,9 @@ pub(crate) async fn issue_and_send_token(
         .map_err(|e| IssueTokenError::Token(e.to_string()))?;
 
     let ok = if allow_verified {
-        db::set_verification_token_any(pool, user.id, &token).await?
+        set_verification_token_any(pool, user.id, &token).await?
     } else {
-        db::set_verification_token(pool, user.id, &token).await?
+        set_verification_token(pool, user.id, &token).await?
     };
     if !ok {
         return Err(IssueTokenError::TokenWrite);
@@ -102,21 +108,20 @@ pub(crate) async fn set_password(
         return redirect_with_error(retry, PasswordsDontMatch);
     }
 
-    let user =
-        match auth::resolve_token(pool.get_ref(), &form.token, token_key.get_ref().clone()).await {
-            Ok(Some(u)) => u,
-            Ok(None) => {
-                log::warn!("set_password: token valid but no row matches");
-                return redirect_with_error(RedirectTarget::Signup, InvalidOrExpiredToken);
-            }
-            Err(TokenError::Invalid(_)) => {
-                return redirect_with_error(RedirectTarget::Signup, InvalidOrExpiredToken);
-            }
-            Err(TokenError::Db(e)) => {
-                log::error!("set_password: token DB lookup failed: {e}");
-                return redirect_with_error(RedirectTarget::Signup, DbError);
-            }
-        };
+    let user = match resolve_token(pool.get_ref(), &form.token, token_key.get_ref().clone()).await {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            log::warn!("set_password: token valid but no row matches");
+            return redirect_with_error(RedirectTarget::Signup, InvalidOrExpiredToken);
+        }
+        Err(TokenError::Invalid) => {
+            return redirect_with_error(RedirectTarget::Signup, InvalidOrExpiredToken);
+        }
+        Err(TokenError::Db(e)) => {
+            log::error!("set_password: token DB lookup failed: {e}");
+            return redirect_with_error(RedirectTarget::Signup, DbError);
+        }
+    };
 
     let password_hash = match hash_password(&form.password) {
         Ok(h) => h,
@@ -129,7 +134,7 @@ pub(crate) async fn set_password(
         }
     };
 
-    match db::verify_user_and_set_password(pool.get_ref(), user.id, &password_hash).await {
+    match verify_user_and_set_password(pool.get_ref(), user.id, &password_hash).await {
         Ok(true) => {}
         Ok(false) => {
             log::warn!("set_password: user {} disappeared during update", user.id);
@@ -193,15 +198,14 @@ pub(crate) async fn confirm(
     pool: web::Data<SqlitePool>,
     token_key: web::Data<String>,
 ) -> HttpResponse {
-    let user = match auth::resolve_token(pool.get_ref(), &query.token, token_key.get_ref().clone())
-        .await
+    let user = match resolve_token(pool.get_ref(), &query.token, token_key.get_ref().clone()).await
     {
         Ok(Some(u)) => u,
         Ok(None) => {
             log::warn!("confirm: token valid but no row matches");
             return redirect_with_error(RedirectTarget::Signup, InvalidOrExpiredToken);
         }
-        Err(TokenError::Invalid(_)) => {
+        Err(TokenError::Invalid) => {
             return redirect_with_error(RedirectTarget::Signup, InvalidOrExpiredToken);
         }
         Err(TokenError::Db(e)) => {

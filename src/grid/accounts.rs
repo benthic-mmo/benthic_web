@@ -4,10 +4,7 @@ use sqlx::SqlitePool;
 use std::error::Error;
 use uuid::Uuid;
 
-use crate::{
-    SiteConfig,
-    db::{get_grid_principal_id, set_grid_link},
-};
+use crate::{SiteConfig, grid::grid_db::set_grid_link, routes::routes_db::get_grid_principal_id};
 
 pub async fn opensim_create_account(
     client: &Client,

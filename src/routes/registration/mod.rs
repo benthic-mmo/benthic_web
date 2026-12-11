@@ -1,15 +1,10 @@
-use actix_web::{
-    HttpResponse,
-    web::{self, Form},
-};
-use confirm_email::generate_token_with_expiration;
-use serde::Deserialize;
-use sqlx::SqlitePool;
-use validator_rs::is_valid_email;
+mod registration_db;
 
+use crate::routes::email::ChallengeEmailType::Confirmation;
+use crate::routes::moderation::users_db::get_moderators_and_admin_emails;
+use crate::routes::moderation::users_moderation::{ApproveError, approve_and_send};
 use crate::{
     Permission, RedirectTarget, SignupStatus, SiteConfig,
-    db::{self, UpsertOutcome},
     notices::{
         AppError::{
             DbError, EmailBanned, EmailSendFailed, InvalidEmailFormat, MissingCredentials,
@@ -19,12 +14,21 @@ use crate::{
         redirect_with_error, redirect_with_info,
     },
     routes::{
-        email::{
-            ChallengeEmailType::Confirmation, send_access_request_email, send_challenge_email,
+        email::{send_access_request_email, send_challenge_email},
+        registration::registration_db::{
+            insert_access_request, is_email_banned, upsert_pending_user,
         },
-        moderation::{ApproveError, approve_and_send},
+        routes_db::{UpsertOutcome, find_by_id},
     },
 };
+use actix_web::{
+    HttpResponse,
+    web::{self, Form},
+};
+use confirm_email::generate_token_with_expiration;
+use serde::Deserialize;
+use sqlx::SqlitePool;
+use validator_rs::is_valid_email;
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.route("/request_access", web::post().to(request_access))
@@ -48,7 +52,7 @@ pub(crate) async fn signup(
         return redirect_with_error(RedirectTarget::Signup, InvalidEmailFormat);
     }
 
-    match db::is_email_banned(pool.get_ref(), &form.email).await {
+    match is_email_banned(pool.get_ref(), &form.email).await {
         Ok(true) => {
             log::warn!("signup: registration attempted with banned email");
             return redirect_with_error(RedirectTarget::Signup, EmailBanned);
@@ -67,15 +71,14 @@ pub(crate) async fn signup(
     }
 
     // if the account is being made with the admin email, set it as the admin
-    let role = match cfg.admin_email.as_deref() {
-        Some(admin) if admin.eq_ignore_ascii_case(&form.email) => {
-            log::warn!(
-                "signup: admin account being created for configured admin_email={}",
-                form.email,
-            );
-            Permission::Admin as i64
-        }
-        _ => Permission::User as i64,
+    let role = if cfg.admin_email.eq_ignore_ascii_case(&form.email) {
+        log::warn!(
+            "signup: admin account being created for configured admin_email={}",
+            form.email,
+        );
+        Permission::Admin as i64
+    } else {
+        Permission::User as i64
     };
 
     let token =
@@ -91,7 +94,7 @@ pub(crate) async fn signup(
             }
         };
 
-    let (user_id, is_refresh) = match db::upsert_pending_user(
+    let (user_id, is_refresh) = match upsert_pending_user(
         pool.get_ref(),
         first_name,
         last_name,
@@ -165,11 +168,7 @@ pub async fn request_access(
         return redirect_with_error(RedirectTarget::Signup, MissingCredentials);
     }
 
-    let is_admin_email = cfg
-        .admin_email
-        .as_deref()
-        .map(|admin| admin.eq_ignore_ascii_case(&form.email))
-        .unwrap_or(false);
+    let is_admin_email = cfg.admin_email.eq_ignore_ascii_case(&form.email);
 
     let role = if is_admin_email {
         log::warn!(
@@ -181,7 +180,7 @@ pub async fn request_access(
         Permission::User as i64
     };
 
-    let id = match db::insert_access_request(
+    let id = match insert_access_request(
         pool.get_ref(),
         first_name,
         last_name,
@@ -208,7 +207,7 @@ pub async fn request_access(
     };
 
     if is_admin_email {
-        let target = match db::find_by_id(pool.get_ref(), id).await {
+        let target = match find_by_id(pool.get_ref(), id).await {
             Ok(Some(u)) => u,
             Ok(None) => {
                 log::error!("request_access: just-inserted user id={id} vanished before approval");
@@ -265,7 +264,7 @@ async fn notify_staff_of_access_request(
     email: &str,
     reason: &str,
 ) {
-    let staff = match db::get_moderators_and_admin_emails(pool).await {
+    let staff = match get_moderators_and_admin_emails(pool).await {
         Ok(staff) => staff,
         Err(e) => {
             log::error!("Failed to retrieve staff for access request notification: {e}");

@@ -7,23 +7,25 @@ use std::{
     process::Command,
 };
 
-pub fn plugin_manager(plugins: Plugins, opensim_path: PathBuf, plugins_repo: String) -> Result<()> {
+const BANS_CRATE: &str = "crates/benthic_bans";
+const REPORT_CRATE: &str = "crates/benthic_reports";
+const ROBUST_INI: &str = "Robust.ini";
+
+pub fn plugin_manager(plugins: Plugins, opensim_path: PathBuf) -> Result<()> {
+    let db_path = plugins.reports.db_path.to_string_lossy();
+
     if plugins.bans.enabled {
-        let db_path = opensim_path.join(&plugins.bans.db_path);
-        install_bans(&opensim_path, &plugins_repo, &db_path.to_string_lossy())
+        install_bans(&opensim_path, &plugins.plugins_repo, &db_path)
             .context("Failed to install Benthic bans plugin")?;
     }
 
     if plugins.reports.enabled {
-        let db_path = opensim_path.join(&plugins.reports.db_path);
-        install_report(&opensim_path, &plugins_repo, &db_path.to_string_lossy())
+        install_report(&opensim_path, &plugins.plugins_repo, &db_path)
             .context("Failed to install Benthic reports plugin")?;
     }
+
     Ok(())
 }
-
-const BANS_CRATE: &str = "crates/benthic_bans";
-const REPORT_CRATE: &str = "crates/benthic_reports";
 
 enum PluginConfig {
     RobustService {
@@ -44,8 +46,8 @@ struct PluginInstall {
     shim_dir: &'static str,
     assembly: &'static str,
     library: &'static str,
-    config: PluginConfig,
     display_name: &'static str,
+    config: PluginConfig,
 }
 
 const BANS_PLUGIN: PluginInstall = PluginInstall {
@@ -53,13 +55,13 @@ const BANS_PLUGIN: PluginInstall = PluginInstall {
     shim_dir: "Benthic.Bans",
     assembly: "Benthic.Bans.dll",
     library: "libbenthic_bans.so",
+    display_name: "Benthic bans",
     config: PluginConfig::RobustService {
         ini_section: "GatekeeperService",
         service_key: "BansService",
         service_type: "BenthicBansService",
         database_key: "BansDatabasePath",
     },
-    display_name: "Benthic bans",
 };
 
 const REPORT_PLUGIN: PluginInstall = PluginInstall {
@@ -67,33 +69,33 @@ const REPORT_PLUGIN: PluginInstall = PluginInstall {
     shim_dir: "Benthic.Reports",
     assembly: "Benthic.Reports.dll",
     library: "libbenthic_reports.so",
+    display_name: "Benthic reports",
     config: PluginConfig::RegionModule {
         ini_file: "OpenSim.ini",
         ini_section: "BenthicReports",
         database_key: "DatabasePath",
     },
-    display_name: "Benthic reports",
 };
 
 pub fn install_bans(
-    opensim_path: &PathBuf,
+    opensim_path: &Path,
     plugins_repo: &impl AsRef<str>,
     db_path: &str,
 ) -> Result<()> {
-    install_plugin(opensim_path, plugins_repo, db_path, &BANS_PLUGIN)
+    install_plugin(opensim_path, plugins_repo.as_ref(), db_path, &BANS_PLUGIN)
 }
 
 pub fn install_report(
-    opensim_path: &PathBuf,
+    opensim_path: &Path,
     plugins_repo: &impl AsRef<str>,
     db_path: &str,
 ) -> Result<()> {
-    install_plugin(opensim_path, plugins_repo, db_path, &REPORT_PLUGIN)
+    install_plugin(opensim_path, plugins_repo.as_ref(), db_path, &REPORT_PLUGIN)
 }
 
 fn install_plugin(
     opensim_path: &Path,
-    plugins_repo: &impl AsRef<str>,
+    plugins_repo: &str,
     db_path: &str,
     plugin: &PluginInstall,
 ) -> Result<()> {
@@ -104,50 +106,7 @@ fn install_plugin(
         );
     }
 
-    let repo = plugins_repo.as_ref();
-
-    let checkout = if repo.starts_with("https://")
-        || repo.starts_with("http://")
-        || repo.starts_with("ssh://")
-        || repo.starts_with("git@")
-    {
-        let checkout = opensim_path.join("benthic_plugins");
-
-        if !checkout.join(".git").is_dir() {
-            if checkout.exists() {
-                bail!(
-                    "Plugin directory exists but is not a Git checkout: {}",
-                    checkout.display()
-                );
-            }
-
-            run_git(
-                &[
-                    "clone",
-                    "--depth",
-                    "1",
-                    "--filter=blob:none",
-                    "--sparse",
-                    "--branch",
-                    "main",
-                    repo,
-                    checkout.to_str().context("Invalid checkout path")?,
-                ],
-                None,
-            )?;
-        }
-
-        checkout
-    } else {
-        let path = PathBuf::from(repo);
-
-        if !path.is_dir() {
-            bail!("Plugin repository path does not exist: {}", path.display());
-        }
-
-        path.canonicalize()
-            .context("Failed to resolve plugin repository path")?
-    };
+    let checkout = resolve_checkout(opensim_path, plugins_repo)?;
 
     if checkout.join(".git").is_dir() {
         run_git(
@@ -163,15 +122,7 @@ fn install_plugin(
         bail!("Plugin crate manifest not found: {}", manifest.display());
     }
 
-    run_cargo(
-        &[
-            "build",
-            "--release",
-            "--manifest-path",
-            manifest.to_str().context("Invalid manifest path")?,
-        ],
-        &checkout,
-    )?;
+    build_rust_plugin(&checkout, &manifest, plugin)?;
 
     let library = checkout.join("target").join("release").join(plugin.library);
 
@@ -193,16 +144,7 @@ fn install_plugin(
         );
     }
 
-    let status = Command::new("dotnet")
-        .args(["build", "-c", "Release"])
-        .arg(format!("-p:OpenSimBin={}", opensim_path.display()))
-        .current_dir(&shim_dir)
-        .status()
-        .context("Failed to execute dotnet build")?;
-
-    if !status.success() {
-        bail!("dotnet build failed for {}", plugin.display_name);
-    }
+    build_dotnet_shim(&shim_dir, opensim_path, plugin)?;
 
     let dll = shim_dir
         .join("bin")
@@ -218,12 +160,109 @@ fn install_plugin(
         );
     }
 
-    fs::copy(&dll, opensim_path.join(plugin.assembly))
+    copy_plugin_files(&dll, &library, opensim_path, plugin)?;
+
+    configure_plugin(opensim_path, db_path, plugin)?;
+
+    info!("{} plugin successfully enabled", plugin.display_name);
+
+    Ok(())
+}
+
+fn resolve_checkout(opensim_path: &Path, repo: &str) -> Result<PathBuf> {
+    if is_remote_repository(repo) {
+        let checkout = opensim_path.join("benthic_plugins");
+
+        if checkout.join(".git").is_dir() {
+            return Ok(checkout);
+        }
+
+        if checkout.exists() {
+            bail!(
+                "Plugin directory exists but is not a Git checkout: {}",
+                checkout.display()
+            );
+        }
+
+        run_git(
+            &[
+                "clone",
+                "--depth",
+                "1",
+                "--filter=blob:none",
+                "--sparse",
+                "--branch",
+                "main",
+                repo,
+                checkout.to_str().context("Invalid checkout path")?,
+            ],
+            None,
+        )?;
+
+        Ok(checkout)
+    } else {
+        let path = Path::new(repo);
+
+        if !path.is_dir() {
+            bail!("Plugin repository path does not exist: {}", path.display());
+        }
+
+        path.canonicalize()
+            .context("Failed to resolve plugin repository path")
+    }
+}
+
+fn is_remote_repository(repo: &str) -> bool {
+    repo.starts_with("https://")
+        || repo.starts_with("http://")
+        || repo.starts_with("ssh://")
+        || repo.starts_with("git@")
+}
+
+fn build_rust_plugin(checkout: &Path, manifest: &Path, plugin: &PluginInstall) -> Result<()> {
+    run_cargo(
+        &[
+            "build",
+            "--release",
+            "--manifest-path",
+            manifest.to_str().context("Invalid manifest path")?,
+        ],
+        checkout,
+    )
+    .with_context(|| format!("Failed to build {}", plugin.display_name))
+}
+
+fn build_dotnet_shim(shim_dir: &Path, opensim_path: &Path, plugin: &PluginInstall) -> Result<()> {
+    let status = Command::new("dotnet")
+        .args(["build", "-c", "Release"])
+        .arg(format!("-p:OpenSimBin={}", opensim_path.display()))
+        .current_dir(shim_dir)
+        .status()
+        .context("Failed to execute dotnet build")?;
+
+    if !status.success() {
+        bail!("dotnet build failed for {}", plugin.display_name);
+    }
+
+    Ok(())
+}
+
+fn copy_plugin_files(
+    dll: &Path,
+    library: &Path,
+    opensim_path: &Path,
+    plugin: &PluginInstall,
+) -> Result<()> {
+    fs::copy(dll, opensim_path.join(plugin.assembly))
         .with_context(|| format!("Failed to copy {}", plugin.assembly))?;
 
-    fs::copy(&library, opensim_path.join(plugin.library))
+    fs::copy(library, opensim_path.join(plugin.library))
         .with_context(|| format!("Failed to copy {}", plugin.library))?;
 
+    Ok(())
+}
+
+fn configure_plugin(opensim_path: &Path, db_path: &str, plugin: &PluginInstall) -> Result<()> {
     match &plugin.config {
         PluginConfig::RobustService {
             ini_section,
@@ -231,16 +270,13 @@ fn install_plugin(
             service_type,
             database_key,
         } => {
-            enable_plugin_in_robust_ini(
-                opensim_path,
-                db_path,
-                ini_section,
-                service_key,
-                service_type,
-                database_key,
-                plugin.assembly,
-            )
-            .with_context(|| format!("Failed to configure {}", plugin.display_name))?;
+            let service = format!("\"{}:{}\"", plugin.assembly, service_type);
+
+            update_ini_file(&opensim_path.join(ROBUST_INI), |lines| {
+                upsert_ini_key(lines, ini_section, service_key, &service);
+                upsert_ini_key(lines, ini_section, database_key, &format!("\"{db_path}\""));
+            })
+            .context("Failed to configure Robust.ini")?;
         }
 
         PluginConfig::RegionModule {
@@ -248,81 +284,35 @@ fn install_plugin(
             ini_section,
             database_key,
         } => {
-            enable_region_module_in_ini(opensim_path, db_path, ini_file, ini_section, database_key)
-                .with_context(|| format!("Failed to configure {}", plugin.display_name))?;
+            update_ini_file(&opensim_path.join(ini_file), |lines| {
+                upsert_ini_key(lines, ini_section, database_key, &format!("\"{db_path}\""));
+            })
+            .with_context(|| format!("Failed to configure {ini_file}"))?;
         }
     }
 
-    info!("{} plugin successfully enabled", plugin.display_name);
-
     Ok(())
 }
 
-fn enable_plugin_in_robust_ini(
-    opensim_path: &Path,
-    db_path: &str,
-    section: &str,
-    service_key: &str,
-    service_type: &str,
-    database_key: &str,
-    assembly: &str,
-) -> Result<()> {
-    let ini_path = opensim_path.join("Robust.ini");
-
-    if !ini_path.is_file() {
-        bail!("Robust.ini not found: {}", ini_path.display());
-    }
-
-    let contents = fs::read_to_string(&ini_path)
-        .context("Failed to read Robust.ini. Are you running in Hypergrid mode?")?;
-
-    let mut lines: Vec<String> = contents.lines().map(String::from).collect();
-
-    let service = format!("\"{assembly}:{service_type}\"");
-
-    upsert_ini_key(&mut lines, section, service_key, &service);
-
-    upsert_ini_key(&mut lines, section, database_key, &format!("\"{db_path}\""));
-
-    let updated = lines.join("\n") + "\n";
-
-    if updated != contents {
-        fs::copy(&ini_path, ini_path.with_extension("ini.bak"))
-            .context("Failed to back up Robust.ini")?;
-
-        fs::write(&ini_path, updated).context("Failed to update Robust.ini")?;
-    }
-
-    Ok(())
-}
-
-fn enable_region_module_in_ini(
-    opensim_path: &Path,
-    db_path: &str,
-    ini_file: &str,
-    section: &str,
-    database_key: &str,
-) -> Result<()> {
-    let ini_path = opensim_path.join(ini_file);
-
-    if !ini_path.is_file() {
-        bail!("{} not found: {}", ini_file, ini_path.display());
+fn update_ini_file(path: &Path, update: impl FnOnce(&mut Vec<String>)) -> Result<()> {
+    if !path.is_file() {
+        bail!("INI file not found: {}", path.display());
     }
 
     let contents =
-        fs::read_to_string(&ini_path).with_context(|| format!("Failed to read {}", ini_file))?;
+        fs::read_to_string(path).with_context(|| format!("Failed to read {}", path.display()))?;
 
     let mut lines: Vec<String> = contents.lines().map(String::from).collect();
 
-    upsert_ini_key(&mut lines, section, database_key, &format!("\"{db_path}\""));
+    update(&mut lines);
 
     let updated = lines.join("\n") + "\n";
 
     if updated != contents {
-        fs::copy(&ini_path, ini_path.with_extension("ini.bak"))
-            .with_context(|| format!("Failed to back up {}", ini_file))?;
+        fs::copy(path, path.with_extension("ini.bak"))
+            .with_context(|| format!("Failed to back up {}", path.display()))?;
 
-        fs::write(&ini_path, updated).with_context(|| format!("Failed to update {}", ini_file))?;
+        fs::write(path, updated).with_context(|| format!("Failed to update {}", path.display()))?;
     }
 
     Ok(())
@@ -331,70 +321,24 @@ fn enable_region_module_in_ini(
 fn upsert_ini_key(lines: &mut Vec<String>, section: &str, key: &str, value: &str) {
     let section_header = format!("[{section}]");
 
-    let section_start = lines
+    let start = match lines
         .iter()
-        .position(|line| line.trim().eq_ignore_ascii_case(&section_header));
-
-    let start = match section_start {
+        .position(|line| line.trim().eq_ignore_ascii_case(&section_header))
+    {
         Some(start) => start,
         None => {
-            lines.push(String::new());
+            if !lines.is_empty() && !lines.last().is_some_and(|line| line.trim().is_empty()) {
+                lines.push(String::new());
+            }
+
             lines.push(section_header);
             lines.len() - 1
         }
     };
 
-    let end = lines[start + 1..]
-        .iter()
-        .position(|line| line.trim().starts_with('['))
-        .map(|offset| start + 1 + offset)
-        .unwrap_or(lines.len());
-
+    let mut end = find_section_end(lines, start);
     let mut index = start + 1;
     let mut found = false;
-
-    while index < end {
-        let trimmed = lines[index].trim();
-
-        if !trimmed.starts_with(';')
-            && !trimmed.starts_with('#')
-            && let Some((existing_key, _)) = trimmed.split_once('=')
-            && existing_key.trim().eq_ignore_ascii_case(key)
-        {
-            if !found {
-                lines[index] = format!("{key} = {value}");
-                found = true;
-            } else {
-                lines.remove(index);
-                continue;
-            }
-        }
-
-        index += 1;
-    }
-
-    if !found {
-        lines.insert(end, format!("{key} = {value}"));
-    }
-}
-
-fn remove_ini_key(lines: &mut Vec<String>, section: &str, key: &str) {
-    let section_header = format!("[{section}]");
-
-    let Some(start) = lines
-        .iter()
-        .position(|line| line.trim().eq_ignore_ascii_case(&section_header))
-    else {
-        return;
-    };
-
-    let end = lines[start + 1..]
-        .iter()
-        .position(|line| line.trim().starts_with('['))
-        .map(|offset| start + 1 + offset)
-        .unwrap_or(lines.len());
-
-    let mut index = start + 1;
 
     while index < end {
         let trimmed = lines[index].trim();
@@ -406,40 +350,54 @@ fn remove_ini_key(lines: &mut Vec<String>, section: &str, key: &str) {
                 .is_some_and(|(existing_key, _)| existing_key.trim().eq_ignore_ascii_case(key));
 
         if matches {
-            lines.remove(index);
-            continue;
+            if found {
+                lines.remove(index);
+                end -= 1;
+                continue;
+            }
+
+            lines[index] = format!("{key} = {value}");
+            found = true;
         }
 
         index += 1;
     }
+
+    if !found {
+        lines.insert(end, format!("{key} = {value}"));
+    }
+}
+
+fn find_section_end(lines: &[String], start: usize) -> usize {
+    lines[start + 1..]
+        .iter()
+        .position(|line| line.trim().starts_with('['))
+        .map(|offset| start + 1 + offset)
+        .unwrap_or(lines.len())
 }
 
 fn run_git(args: &[&str], cwd: Option<&Path>) -> Result<()> {
-    let mut command = Command::new("git");
+    run_command("git", args, cwd)
+}
+
+fn run_cargo(args: &[&str], cwd: &Path) -> Result<()> {
+    run_command("cargo", args, Some(cwd))
+}
+
+fn run_command(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<()> {
+    let mut command = Command::new(program);
     command.args(args);
 
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
 
-    let status = command.status().context("Failed to execute git")?;
-
-    if !status.success() {
-        bail!("Git command failed: git {}", args.join(" "));
-    }
-
-    Ok(())
-}
-
-fn run_cargo(args: &[&str], cwd: &Path) -> Result<()> {
-    let status = Command::new("cargo")
-        .args(args)
-        .current_dir(cwd)
+    let status = command
         .status()
-        .context("Failed to execute cargo")?;
+        .with_context(|| format!("Failed to execute {program}"))?;
 
     if !status.success() {
-        bail!("Cargo build failed");
+        bail!("{program} command failed: {}", args.join(" "));
     }
 
     Ok(())

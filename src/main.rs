@@ -1,38 +1,33 @@
-mod db;
 mod grid;
-mod grid_status;
+mod main_templates;
 mod notices;
 mod plugins;
 mod routes;
 mod sim_management;
 
-use actix_governor::{Governor, GovernorConfigBuilder};
-use actix_session::{Session, SessionMiddleware, storage::CookieSessionStore};
-use actix_web::{
-    App, Error, HttpResponse, HttpServer,
-    body::{BoxBody, MessageBody},
-    cookie::Key,
-    dev::{ServiceRequest, ServiceResponse},
-    middleware::{Next, from_fn},
-    web::{self, Path},
-};
-use rust_embed::RustEmbed;
-use serde::{Deserialize, Serialize};
-use sqlx::sqlite::SqlitePoolOptions;
-
 use crate::{
-    grid_status::GridStatus,
+    grid::generate_accounts::import_opensim_users,
+    main_templates::{current_user, render_page},
     sim_management::{
         plugins::plugin_manager,
         start_sim::{initialize_ini, initialize_opensim},
     },
 };
-
-fn default_smtp_port() -> u16 {
-    587
-}
-
-use std::{borrow::Cow, path::PathBuf};
+use actix_governor::{Governor, GovernorConfigBuilder};
+use actix_session::{Session, SessionMiddleware, storage::CookieSessionStore};
+use actix_web::{
+    App, HttpResponse, HttpServer,
+    cookie::Key,
+    web::{self, Path},
+};
+use rust_embed::RustEmbed;
+use serde::{Deserialize, Serialize};
+use sqlx::sqlite::SqlitePoolOptions;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::{borrow::Cow, path::PathBuf, time::Duration};
 
 #[derive(Debug, Clone)]
 pub(crate) enum RedirectTarget {
@@ -41,9 +36,9 @@ pub(crate) enum RedirectTarget {
     AccountEmail,
     AccountPassword,
     AccountDelete,
+
     Login,
     Signup,
-    Confirm,
     ModerationUsers,
     HypergridBans,
     ModerationEmails,
@@ -73,7 +68,6 @@ impl RedirectTarget {
             Self::AccountDelete => Cow::Borrowed("/account/delete"),
             Self::Login => Cow::Borrowed("/login"),
             Self::Signup => Cow::Borrowed("/signup"),
-            Self::Confirm => Cow::Borrowed("/confirm"),
             Self::ModerationUsers => Cow::Borrowed("/moderation/users"),
             Self::HypergridBans => Cow::Borrowed("/plugins/bans/hypergrid"),
             Self::ModerationEmails => Cow::Borrowed("/moderation/email"),
@@ -85,7 +79,7 @@ impl RedirectTarget {
         }
     }
 }
-
+/// smtp tls options
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SmtpTls {
@@ -95,27 +89,7 @@ pub enum SmtpTls {
     Plain,
 }
 
-#[derive(Debug, Deserialize, Clone)]
-pub struct EmailConfig {
-    pub from_name: String,
-    pub from_address: String,
-    #[serde(default)]
-    pub reply_to: Option<String>,
-    #[serde(default)]
-    pub subject_prefix: String,
-    pub smtp: SmtpConfig,
-}
-
-#[derive(Debug, Deserialize, Clone)]
-pub struct SmtpConfig {
-    pub host: String,
-    #[serde(default = "default_smtp_port")]
-    pub port: u16,
-    pub user: String,
-    pub pass: String,
-    pub tls: SmtpTls,
-}
-
+/// Status of the simulator signups
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SignupStatus {
@@ -124,58 +98,16 @@ pub enum SignupStatus {
     Request,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct SiteConfig {
-    pub grid_name: String,
-    pub base_url: String,
-    pub grid_url: String,
-    pub opensim_bin_path: PathBuf,
-    pub opensim_database_path: PathBuf,
-    #[serde(default)]
-    pub admin_email: Option<String>,
-    pub email: EmailConfig,
-    pub logo_email: String,
-    pub signups_allowed: SignupStatus,
-    pub plugins: Plugins,
-    pub enable_ini_editing: bool,
-    pub plugins_repo: String,
-    pub manage_sim: bool,
-    pub db: SimDatabase,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SimDatabase {
-    url: String,
-    port: i32,
-    username: String,
-    password: String,
-}
-
-#[derive(Debug, Deserialize, Clone)]
-pub struct Plugins {
-    bans: Bans,
-    reports: Reports,
-}
-
-#[derive(Debug, Deserialize, Clone)]
-pub struct Bans {
-    enabled: bool,
-    db_path: String,
-}
-
-#[derive(Debug, Deserialize, Clone)]
-pub struct Reports {
-    enabled: bool,
-    db_path: String,
-}
-
+/// User permissions enum.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 pub enum Permission {
+    /// Owner of the server
     Admin = 0,
+    /// can moderate users and respond to reports
     Moderator = 5,
+    /// general user permission
     User = 99,
 }
-
 impl Permission {
     pub fn from_db(role: i64) -> Self {
         match role {
@@ -190,6 +122,156 @@ impl Permission {
     }
 }
 
+/// struct for config.yml
+#[derive(Debug, Deserialize)]
+pub struct SiteConfig {
+    pub grid_name: String,
+    pub admin_email: String,
+
+    pub base_url: String,
+    pub grid_url: String,
+
+    pub signups_allowed: SignupStatus,
+
+    pub email: EmailConfig,
+
+    pub manage_sim: bool,
+    pub enable_ini_editing: bool,
+    pub opensim: Option<OpensimPaths>,
+    pub db: Option<SimDatabase>,
+    pub plugins: Option<Plugins>,
+    pub logo_email: String,
+}
+impl SiteConfig {
+    /// validate that the config is properly written.
+    /// ensures certain values have other values set, and modifies the plugins db to the running
+    /// opensim dir.
+    pub fn resolve_and_validate(&mut self) -> anyhow::Result<()> {
+        let needs_opensim = self.manage_sim
+            || self.enable_ini_editing
+            || self.plugins.as_ref().is_some_and(Plugins::any_enabled);
+
+        let Some(opensim) = self.opensim.as_mut() else {
+            if needs_opensim {
+                anyhow::bail!(
+                    "`opensim` section is required when manage_sim, \
+                     enable_ini_editing, or any plugin is enabled"
+                );
+            }
+            return Ok(());
+        };
+
+        if needs_opensim && !opensim.bin_path.is_dir() {
+            anyhow::bail!(
+                "opensim.bin_path does not exist: {} \
+                 (required by manage_sim / enable_ini_editing / plugins)",
+                opensim.bin_path.display()
+            );
+        }
+
+        let bin = opensim.bin_path.clone();
+
+        if let Some(db) = opensim.database_path.as_mut()
+            && db.is_relative()
+        {
+            *db = bin.join(&*db);
+        }
+
+        if let Some(plugins) = self.plugins.as_mut() {
+            for (name, db) in [
+                ("bans", &mut plugins.bans.db_path),
+                ("reports", &mut plugins.reports.db_path),
+            ] {
+                if db.as_os_str().is_empty() {
+                    anyhow::bail!("plugins.{name}.db_path must not be empty");
+                }
+                if db.is_relative() {
+                    *db = bin.join(&*db);
+                }
+            }
+        }
+
+        if self.manage_sim && opensim.database_path.is_none() {
+            anyhow::bail!("opensim.database_path is required when manage_sim is true");
+        }
+
+        if let Some(plugins) = &self.plugins
+            && plugins.any_enabled()
+            && plugins.plugins_repo.trim().is_empty()
+        {
+            anyhow::bail!("plugins.plugins_repo is required when any plugin is enabled");
+        }
+
+        Ok(())
+    }
+}
+
+/// SMTP config from config.yaml
+/// sets up the mail server for sending emails from the server
+#[derive(Debug, Deserialize, Clone)]
+pub struct SmtpConfig {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub pass: String,
+    pub tls: SmtpTls,
+}
+
+/// Config for contents of emails sent by the server
+#[derive(Debug, Deserialize, Clone)]
+pub struct EmailConfig {
+    pub from_name: String,
+    pub from_address: String,
+    pub reply_to: String,
+    pub subject_prefix: String,
+    pub smtp: SmtpConfig,
+}
+
+/// Database data for the server
+#[derive(Debug, Deserialize, Clone)]
+pub struct SimDatabase {
+    pub url: String,
+    pub port: u16,
+    pub username: String,
+    pub password: String,
+}
+
+/// Paths for the opensim bin and the database if the server is managed by web.  
+#[derive(Debug, Deserialize, Clone)]
+pub struct OpensimPaths {
+    pub bin_path: PathBuf,
+    pub database_path: Option<PathBuf>,
+}
+
+/// Plugin configuration
+#[derive(Debug, Deserialize, Clone)]
+pub struct Plugins {
+    pub plugins_repo: String,
+    pub bans: Bans,
+    pub reports: Reports,
+}
+impl Plugins {
+    /// checks if plugins are enabled.
+    /// if they are, you must have opensim.opensim_bin_path set.
+    pub fn any_enabled(&self) -> bool {
+        self.bans.enabled || self.reports.enabled
+    }
+}
+/// Bans plugin configuration
+#[derive(Debug, Deserialize, Clone)]
+pub struct Bans {
+    pub enabled: bool,
+    pub db_path: PathBuf,
+}
+
+/// Reports plugin configuration
+#[derive(Debug, Deserialize, Clone)]
+pub struct Reports {
+    pub enabled: bool,
+    pub db_path: PathBuf,
+}
+
+/// Session data for the logged-in user
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct UserSession {
     pub id: i64,
@@ -204,177 +286,23 @@ pub struct UserSession {
 #[folder = "site/_site/"]
 pub(crate) struct JekyllAssets;
 
-const SIDEBAR_GUEST: &str = include_str!("../site/_includes/navbars/guest.html");
-const SIDEBAR_USER: &str = include_str!("../site/_includes/navbars/user.html");
-const SIDEBAR_MARKER: &str = "<!-- NAVBAR_AUTH -->";
-
-const HEADER_GUEST: &str = include_str!("../site/_includes/headers/guest.html");
-const HEADER_USER: &str = include_str!("../site/_includes/headers/user.html");
-const HEADER_MARKER: &str = "<!--HEADER_AUTH-->";
-
 const CONFIG_YML: &str = include_str!("../config.yml");
 const SESSION_KEY: &str = include_str!("../.session_key.txt");
 
-pub(crate) fn current_user(session: &Session) -> Option<UserSession> {
-    session
-        .get::<UserSession>("user")
-        .ok()
-        .flatten()
-        .filter(|u| u.logged_in && u.verified)
-}
-
-fn strip_between(html: &str, start: &str, end: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some(i) = rest.find(start) {
-        out.push_str(&rest[..i]);
-        let after = &rest[i + start.len()..];
-        match after.find(end) {
-            Some(j) => rest = &after[j + end.len()..],
-            None => return out,
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-fn render_sidebar(viewer: Option<&UserSession>, config: web::Data<SiteConfig>) -> String {
-    let mut s = SIDEBAR_USER.to_string();
-    let is_mod_or_above = viewer
-        .map(|u| u.permissions.at_least(Permission::Moderator))
-        .unwrap_or(false);
-    if is_mod_or_above {
-        s = s
-            .replace("<!-- MODERATOR_START -->", "")
-            .replace("<!-- MODERATOR_END -->", "");
-    } else {
-        s = strip_between(&s, "<!-- MODERATOR_START -->", "<!-- MODERATOR_END -->");
-    }
-    let is_admin = viewer
-        .map(|u| u.permissions.at_least(Permission::Admin))
-        .unwrap_or(false);
-    if is_admin {
-        s = s
-            .replace("<!-- ADMIN_START -->", "")
-            .replace("<!-- ADMIN_END -->", "");
-    } else {
-        s = strip_between(&s, "<!-- ADMIN_START -->", "<!-- ADMIN_END -->");
-    }
-    if config.plugins.bans.enabled {
-        s = s
-            .replace("<!-- PLUGIN_BANS_START -->", "")
-            .replace("<!-- PLUGIN_BANS_END -->", "")
-    } else {
-        s = strip_between(&s, "<!-- PLUGIN_BANS_START -->", "<!-- PLUGIN_BANS_END -->")
-    }
-    if config.plugins.reports.enabled {
-        s = s
-            .replace("<!-- PLUGIN_REPORTS_START -->", "")
-            .replace("<!-- PLUGIN_REPORTS_END -->", "")
-    } else {
-        s = strip_between(
-            &s,
-            "<!-- PLUGIN_REPORTS_START -->",
-            "<!-- PLUGIN_REPORTS_END -->",
-        )
-    }
-    if let Some(u) = viewer {
-        s = s
-            .replace("__FIRST_NAME__", &u.first_name)
-            .replace("__LAST_NAME__", &u.last_name);
-    }
-    s
-}
-
-fn render_header(viewer: Option<&UserSession>) -> String {
-    let mut s = HEADER_USER.to_string();
-    let is_mod_or_above = viewer
-        .map(|u| u.permissions.at_least(Permission::Moderator))
-        .unwrap_or(false);
-    if is_mod_or_above {
-        s = s
-            .replace("<!-- MODERATOR_START -->", "")
-            .replace("<!-- MODERATOR_END -->", "");
-    } else {
-        s = strip_between(&s, "<!-- MODERATOR_START -->", "<!-- MODERATOR_END -->");
-    }
-    let is_admin = viewer
-        .map(|u| u.permissions.at_least(Permission::Admin))
-        .unwrap_or(false);
-    if is_admin {
-        s = s
-            .replace("<!-- ADMIN_START -->", "")
-            .replace("<!-- ADMIN_END -->", "");
-    } else {
-        s = strip_between(&s, "<!-- ADMIN_START -->", "<!-- ADMIN_END -->");
-    }
-    if let Some(u) = viewer {
-        s = s
-            .replace("__FIRST_NAME__", &u.first_name)
-            .replace("__LAST_NAME__", &u.last_name);
-    }
-    s
-}
-
-fn inject_sidebar(
-    html: &str,
-    viewer: Option<&UserSession>,
+/// serves index.html
+async fn serve_index(
+    session: Session,
     config: web::Data<SiteConfig>,
-) -> String {
-    let Some(idx) = html.find(SIDEBAR_MARKER) else {
-        return html.to_string();
-    };
-    let fragment = match viewer {
-        Some(_) => render_sidebar(viewer, config),
-        None => SIDEBAR_GUEST.to_string(),
-    };
-    let mut out = String::with_capacity(html.len() + fragment.len());
-    out.push_str(&html[..idx]);
-    out.push_str(&fragment);
-    out.push_str(&html[idx + SIDEBAR_MARKER.len()..]);
-    out
-}
-
-fn inject_header(html: &str, viewer: Option<&UserSession>) -> String {
-    let Some(idx) = html.find(HEADER_MARKER) else {
-        return html.to_string();
-    };
-    let fragment = match viewer {
-        Some(_) => render_header(viewer),
-        None => HEADER_GUEST.to_string(),
-    };
-    let mut out = String::with_capacity(html.len() + fragment.len());
-    out.push_str(&html[..idx]);
-    out.push_str(&fragment);
-    out.push_str(&html[idx + HEADER_MARKER.len()..]);
-    out
-}
-
-pub(crate) fn render_page(
-    content: &str,
-    viewer: Option<&UserSession>,
-    config: web::Data<SiteConfig>,
+    status: web::Data<GridStatus>,
 ) -> HttpResponse {
-    let html = inject_sidebar(content, viewer, config);
-    let html = inject_header(&html, viewer);
-    HttpResponse::Ok()
-        .content_type("text/html; charset=utf-8")
-        .body(html)
-}
-
-fn under(path: &str, prefix: &str) -> bool {
-    let first = path.split('/').next().unwrap_or("");
-    first.eq_ignore_ascii_case(prefix)
-}
-
-async fn serve_index(session: Session, config: web::Data<SiteConfig>) -> HttpResponse {
-    serve_file("index.html", &session, config).await
+    serve_file("index.html", &session, &config, &status).await
 }
 
 async fn serve_page(
     path: Path<String>,
     session: Session,
     config: web::Data<SiteConfig>,
+    status: web::Data<GridStatus>,
 ) -> HttpResponse {
     let mut target = path.into_inner();
     if target.is_empty() || target.ends_with('/') {
@@ -382,42 +310,28 @@ async fn serve_page(
     } else if !target.contains('.') {
         target.push_str("/index.html");
     }
-    serve_file(&target, &session, config).await
+    serve_file(&target, &session, &config, &status).await
 }
 
+/// Serve the requested page, but ensure that no unauthenticated users view moderation and admin
+/// level pages.
 async fn serve_file(
     target: &str,
     session: &Session,
-    config: web::Data<SiteConfig>,
+    config: &web::Data<SiteConfig>,
+    status: &GridStatus,
 ) -> HttpResponse {
     let viewer = current_user(session);
 
-    if under(target, "admin") {
-        let ok = viewer
-            .as_ref()
-            .map(|u| u.permissions.at_least(Permission::Admin))
-            .unwrap_or(false);
-        if !ok {
-            return HttpResponse::Forbidden().finish();
-        }
-    }
-    if under(target, "moderation") {
-        let ok = viewer
-            .as_ref()
-            .map(|u| u.permissions.at_least(Permission::Moderator))
-            .unwrap_or(false);
-        if !ok {
-            return HttpResponse::Forbidden().finish();
-        }
-    }
-    if under(target, "bans") {
-        let ok = viewer
-            .as_ref()
-            .map(|u| u.permissions.at_least(Permission::Moderator))
-            .unwrap_or(false);
-        if !ok {
-            return HttpResponse::Forbidden().finish();
-        }
+    // if the grid is down, don't serve any pages. only serve static files so js and css work.
+    let target = if status.is_available() || is_asset(target) {
+        target
+    } else {
+        "grid_unavailable/index.html"
+    };
+
+    if !is_allowed_path(target, viewer.as_ref()) {
+        return HttpResponse::Forbidden().finish();
     }
 
     let Some(file) = JekyllAssets::get(target) else {
@@ -434,6 +348,35 @@ async fn serve_file(
     render_page(&html, viewer.as_ref(), config)
 }
 
+fn is_asset(path: &str) -> bool {
+    matches!(
+        path.rsplit('.').next(),
+        Some("css" | "js" | "svg" | "png" | "jpg" | "jpeg" | "woff2" | "json")
+    )
+}
+
+/// Check if the user has the correct user level to access the page
+fn is_allowed_path(path: &str, viewer: Option<&UserSession>) -> bool {
+    let min = if under(path, "admin") {
+        Some(Permission::Admin)
+    } else if under(path, "moderation") || under(path, "bans") {
+        Some(Permission::Moderator)
+    } else {
+        None
+    };
+    match min {
+        None => true,
+        Some(min) => viewer.map(|u| u.permissions.at_least(min)).unwrap_or(false),
+    }
+}
+fn under(path: &str, prefix: &str) -> bool {
+    path.split('/')
+        .next()
+        .unwrap_or("")
+        .eq_ignore_ascii_case(prefix)
+}
+
+/// set content type for files
 fn content_type_for(path: &str) -> &'static str {
     match path.rsplit('.').next() {
         Some("html") | None => "text/html; charset=utf-8",
@@ -450,60 +393,95 @@ fn content_type_for(path: &str) -> &'static str {
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    use std::time::Duration;
-
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
+    //session db.
+    //this contains all of the users, web-level bans, and other things required for running the site.
     let db_path = concat!(env!("CARGO_MANIFEST_DIR"), "/.session.db");
-
     let pool = SqlitePoolOptions::new()
         .max_connections(5)
         .connect(&format!("sqlite://{db_path}?mode=rwc"))
         .await
         .expect("failed to open SQLite database");
 
+    // run the sqlite migrations
     sqlx::migrate!("./migrations")
         .run(&pool)
         .await
         .expect("failed to run migrations");
 
-    let cfg: SiteConfig = serde_yaml::from_str(CONFIG_YML).expect("invalid config.yml");
+    // validate the site conf
+    let mut cfg: SiteConfig = serde_yaml::from_str(CONFIG_YML).expect("invalid config.yml");
+    cfg.resolve_and_validate().expect("invalid config.yml");
 
+    // ensure all accounts on the grid are registered with the web ui.
+    // Retrieve all users from opensim and if they are not in the db, send them an email to link
+    // their account
+    if let Some(opensim_db) = cfg.db.as_ref() {
+        match import_opensim_users(opensim_db, &pool, &cfg, SESSION_KEY.trim()).await {
+            Ok(stats) => {
+                log::info!(
+                    "OpenSim user import complete: {} imported, {} skipped, \
+                 {} emails sent, {} email failures",
+                    stats.imported,
+                    stats.skipped,
+                    stats.emails_sent,
+                    stats.email_failures,
+                );
+            }
+            Err(e) => {
+                log::error!("OpenSim user import failed: {e:#}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    // If the sim is a managed sim, configure the INI for the db and enabling hypergrid.
     if cfg.manage_sim
-        && cfg.enable_ini_editing
-        && let Err(e) = initialize_ini(&cfg.opensim_bin_path, &cfg.grid_url)
+        && let Some(opensim) = &cfg.opensim
+        && let Err(e) = initialize_ini(&opensim.bin_path, &cfg.grid_url)
     {
-        log::error!("OpenSim and Robust failed to launch: {e}")
+        log::error!("Failed to set up opensim INI files : {e}")
     };
 
+    // if ini editing is enabled, run the plugin manager.
     if cfg.enable_ini_editing
-        && let Err(e) = plugin_manager(
-            cfg.plugins.clone(),
-            cfg.opensim_bin_path.clone(),
-            cfg.plugins_repo.clone(),
-        )
+        && let Some(plugins) = &cfg.plugins
+        && plugins.any_enabled()
     {
-        log::error!("OpenSim plugin initialization failed: {e:#}");
-        std::process::exit(1);
-    }
-    if cfg.manage_sim
-        && let Err(e) = initialize_opensim(
-            &cfg.opensim_bin_path.clone(),
-            &cfg.opensim_database_path.clone(),
-            Some(&cfg.db),
-        )
-    {
-        log::error!("OpenSim process initialization failed: {e:#}");
-        std::process::exit(1);
+        // the config has already been validated, so this unwrap is safe
+        if let Err(e) = plugin_manager(
+            plugins.clone(),
+            cfg.opensim.as_ref().unwrap().bin_path.clone(),
+        ) {
+            log::error!("OpenSim plugin initialization failed: {e:#}");
+            std::process::exit(1);
+        }
     }
 
+    // if manage sim is enabled, begin running the opensim, robust, and mariadb processes.
+    let _opensim_processes = if cfg.manage_sim {
+        let opensim = cfg.opensim.as_ref().expect("validated opensim config");
+
+        match initialize_opensim(opensim, cfg.db.as_ref()) {
+            Ok(processes) => Some(processes),
+            Err(e) => {
+                log::error!("OpenSim process initialization failed: {e:#}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
+
+    // create the http client with a 10 second timeout
     let http_client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
         .expect("failed to build HTTP client");
 
+    // check if the robust instance from the config is accessible
     let grid_url = cfg.grid_url.clone();
-
     let initially_available = check_grid_reachable(&http_client, &grid_url).await.is_ok();
 
     let grid_status = GridStatus::new(initially_available);
@@ -517,6 +495,8 @@ async fn main() -> std::io::Result<()> {
         );
     }
 
+    // if the instance isn't accessible, take down the site and put it into maintenence mode.
+    // check every 10 seconds to see if it has come back online.
     {
         let client = http_client.clone();
         let url = grid_url.clone();
@@ -553,6 +533,7 @@ async fn main() -> std::io::Result<()> {
     let session_key = Key::from(secret_string.as_bytes());
     let token_key = web::Data::new(secret_string);
 
+    // create a governor to ensure the site doesn't get DDOSsed
     let governor_conf = GovernorConfigBuilder::default()
         .seconds_per_request(2)
         .burst_size(20)
@@ -569,8 +550,6 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(grid_url.clone()))
             .app_data(web::Data::new(grid_status.clone()))
             .wrap(Governor::new(&governor_conf))
-            // prevents requests when the grid is not up
-            .wrap(from_fn(grid_guard))
             .wrap(
                 SessionMiddleware::builder(CookieSessionStore::default(), session_key.clone())
                     .cookie_secure(false)
@@ -582,17 +561,14 @@ async fn main() -> std::io::Result<()> {
             .configure(routes::account::configure)
             .configure(routes::login::configure)
             .configure(routes::moderation::configure);
-        if site_config.plugins.bans.enabled {
-            let db_path = site_config
-                .opensim_bin_path
-                .join(&site_config.plugins.bans.db_path);
-            app = app.configure(plugins::bans::configure(db_path));
-        }
-        if site_config.plugins.reports.enabled {
-            let db_path = site_config
-                .opensim_bin_path
-                .join(&site_config.plugins.reports.db_path);
-            app = app.configure(plugins::reports::configure(db_path));
+
+        if let Some(plugins) = &site_config.plugins {
+            if plugins.bans.enabled {
+                app = app.configure(plugins::bans::configure(plugins.bans.db_path.clone()));
+            }
+            if plugins.reports.enabled {
+                app = app.configure(plugins::reports::configure(plugins.reports.db_path.clone()));
+            }
         }
 
         app.route("/health", web::get().to(health))
@@ -604,6 +580,7 @@ async fn main() -> std::io::Result<()> {
     .await
 }
 
+// simple check to see if the grid is online
 async fn check_grid_reachable(client: &reqwest::Client, grid_url: &str) -> Result<(), String> {
     let url = format!("{}/accounts", grid_url.trim_end_matches('/'));
 
@@ -616,6 +593,7 @@ async fn check_grid_reachable(client: &reqwest::Client, grid_url: &str) -> Resul
         .map_err(|e| format!("ROBUST at {} is unreachable: {}", grid_url, e))
 }
 
+// simple health endpoint to display the health of the server. if it's online.
 async fn health(
     client: web::Data<reqwest::Client>,
     grid_url: web::Data<String>,
@@ -630,29 +608,23 @@ async fn health(
     }
 }
 
-async fn grid_guard(
-    req: ServiceRequest,
-    next: Next<impl MessageBody + 'static>,
-) -> Result<ServiceResponse<BoxBody>, Error> {
-    use actix_web::http::header;
-
-    let available = req
-        .app_data::<web::Data<GridStatus>>()
-        .map(|s| s.is_available())
-        .unwrap_or(false);
-
-    let allowed = matches!(
-        req.path(),
-        "/health" | "/grid_unavailable" | "/grid_unavailable/"
-    );
-
-    if !available && !allowed {
-        let response = HttpResponse::SeeOther()
-            .insert_header((header::LOCATION, "/grid_unavailable"))
-            .finish();
-        return Ok(req.into_response(response));
+/// form to check if the grid is available
+#[derive(Clone)]
+pub struct GridStatus {
+    available: Arc<AtomicBool>,
+}
+impl GridStatus {
+    pub fn new(available: bool) -> Self {
+        Self {
+            available: Arc::new(AtomicBool::new(available)),
+        }
     }
 
-    let res = next.call(req).await?;
-    Ok(res.map_into_boxed_body())
+    pub fn is_available(&self) -> bool {
+        self.available.load(Ordering::Relaxed)
+    }
+
+    pub fn set_available(&self, available: bool) {
+        self.available.store(available, Ordering::Relaxed);
+    }
 }

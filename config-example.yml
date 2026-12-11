@@ -1,0 +1,112 @@
+# This is the config file for the web interface. 
+# modify values here to customize
+grid_name: My Grid
+admin_email: email@mygrid.com  
+
+#URL of the running web interface 
+base_url: "http://127.0.0.1:8080"
+
+#URL of the grid to administrate
+grid_url: "http://127.0.0.1:8002"
+
+# The sql database of the running grid.
+# This allows for using a remote db when running in manage_sim mode, and allows for exporting existing users into the web system.
+db:
+  url: 127.0.0.1
+  port: 3306 
+  username: opensim 
+  password: yourpassword
+
+# This sets the signup status of the grid. 
+# open    - anyone can request an account and verify their email 
+# closed  - no one can request an account 
+# request - signups need to be approved by a moderator before receiving an account
+signups_allowed: open
+
+
+# Path to your opensim data.
+# Required if any plugins are enabled, manage_sim or enable_ini_editing is true.
+opensim:
+  bin_path: "/home/Skclark/benthic/external/opensim/bin"
+  database_path: "/home/Skclark/benthic/external/mariadb"  # only used by manage_sim
+
+# allow benthic-web to spawn the simulator processes and mariadb instace itself. 
+# This is useful for local testing for plugins and other features, but is untested as a production environment.
+manage_sim: false
+
+# Allow the web interface to modify the simulator INI. 
+# This allows for web based updates to the server configuration. 
+enable_ini_editing: true
+
+# This manages the built-in benthic plugins.
+# Enabling this allows for the web interface to manage installing these plugins. 
+plugins: 
+  # The link to where the plugins are stored. This can be a remote git repository, or it can also be a path on disk to a checked out version. 
+  # Use the local version when testing plugins. Use the remote version on live systems.
+  # plugins_repo: "/home/Skclark/benthic/benthic_plugins"
+  plugins_repo: "https://github.com/benthic-mmo/benthic_plugins.git"
+  # Creates a web interface for banning hypergrid users.
+  # Suupports banning hardware IDs, IP addresses, user UUIDs, and entire grids. 
+  bans: 
+    enabled: true
+    # This db lives at opensim_bin_path/.bans.db 
+    db_path: ".bans.db" 
+  # Creates a web interface for managing user reports. 
+  # This allows users to click on users an objects in-world and hit "report abuse".
+  # this creates a web interface for managing those reports. 
+  reports: 
+    enabled: true 
+    # This db lives at opensim_bin_path/.reports.db 
+    db_path: ".reports.db"
+
+# Site customization settings 
+
+# Settings for emails sent by the server
+email:
+  # Name the emails will be from 
+  from_name: "My Grid"
+  # Noreply address the emails will be from 
+  from_address: "noreply@my.grid"
+  # Subject for all emails sent by server 
+  subject_prefix: "[My Grid]"
+  # SMTP configuration for linking mail service to the project. 
+  smtp: 
+    host: "localhost"
+    port: 1025
+    user: ""      
+    pass: ""      
+    tls: "plain"  
+
+# This license disclaimer is on every page in the footer. 
+# choose what license you want for the content of your site. 
+license: 
+  name: CC0 License 
+  url: https://creativecommons.org/publicdomain/zero/1.0/
+
+
+# Theme Information
+# This images lives in site/images. 
+logo: "images/mylogo.svg"
+# This email logo will appear in the header of the emails coming from the server.
+# This must be a png in order to appear correctly.
+logo_email: "images/mylogo.png"
+colors: 
+  primary_lighter: "#515bac"
+  tertiary: "#ffcc55" 
+  base: "#0c1552"
+  primary: "#4956ba"
+  primary_desaturated: "#7781bd"
+  primary_darker: "#2f387f"
+  tertiary_darker: "#d1a847"
+  tertiary_contrast: "#1d2242"
+  grey: "#1d2242"
+  dark: "#0a1241"
+  darker: "#09113d"
+  darkest: "#070d30"
+  gradient_1: "#161f63"
+  primary_gradient_1: "#47509c"
+  primary_gradient_2: "#3d458b"
+  primary_gradient_3: "#333a7b"
+  primary_gradient_4: "#282f6b"
+  primary_gradient_5: "#1e255c"
+  white: "#FDFEF0" 

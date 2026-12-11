@@ -2,6 +2,10 @@ use actix_web::HttpResponse;
 use log::{debug, info, warn};
 use thiserror::Error;
 
+use crate::RedirectTarget;
+
+/// This is the table of all errors in the crate.
+/// this is used to build a generated javascript file that displays these errors as popups in the web view.
 macro_rules! error_table {
     ($mac:ident) => {
         $mac! {
@@ -58,6 +62,8 @@ macro_rules! error_table {
     };
 }
 
+/// This macro contains all of the info popups for the web view, to confirm to the user that
+/// something happened.
 macro_rules! info_table {
     ($mac:ident) => {
         $mac! {
@@ -86,8 +92,6 @@ macro_rules! info_table {
     };
 }
 
-use crate::RedirectTarget;
-
 macro_rules! define_app_error {
     ($( ($variant:ident, $code:literal, $msg:literal), )*) => {
         #[derive(Debug, Error)]
@@ -99,10 +103,7 @@ macro_rules! define_app_error {
             pub fn code(&self) -> &'static str {
                 match self { $( Self::$variant => $code, )* }
             }
-            pub fn message(&self) -> &'static str {
-                match self { $( Self::$variant => $msg, )* }
-            }
-            pub const ALL: &'static [AppError] = &[ $( Self::$variant, )* ];
+
         }
     };
 }
@@ -139,16 +140,14 @@ macro_rules! define_app_info {
             pub fn code(&self) -> &'static str {
                 match self { $( Self::$variant => $code, )* }
             }
-            pub fn message(&self) -> &'static str {
-                match self { $( Self::$variant => $msg, )* }
-            }
-            pub const ALL: &'static [AppInfo] = &[ $( Self::$variant, )* ];
+
         }
     };
 }
 
 info_table!(define_app_info);
 
+/// redirects to a new page with an error popup
 pub(crate) fn redirect_with_error(target: RedirectTarget, code: AppError) -> HttpResponse {
     let key = code.code();
     let path = target.path();
@@ -168,6 +167,7 @@ pub(crate) fn redirect_with_error(target: RedirectTarget, code: AppError) -> Htt
         .finish()
 }
 
+/// redirects to a new page with an info popup
 pub(crate) fn redirect_with_info(target: RedirectTarget, code: AppInfo) -> HttpResponse {
     let key = code.code();
     let path = target.path();
@@ -185,26 +185,4 @@ pub(crate) fn redirect_with_info(target: RedirectTarget, code: AppInfo) -> HttpR
     HttpResponse::SeeOther()
         .insert_header(("Location", location))
         .finish()
-}
-
-impl AppError {
-    pub fn messages_js_body() -> String {
-        render_js_object(AppError::ALL.iter().map(|v| (v.code(), v.message())))
-    }
-}
-
-impl AppInfo {
-    pub fn messages_js_body() -> String {
-        render_js_object(AppInfo::ALL.iter().map(|v| (v.code(), v.message())))
-    }
-}
-
-fn render_js_object<'a>(items: impl Iterator<Item = (&'a str, &'a str)>) -> String {
-    let mut out = String::from("{\n");
-    for (code, msg) in items {
-        let msg = msg.replace('\\', "\\\\").replace('"', "\\\"");
-        out.push_str(&format!("  \"{code}\": \"{msg}\",\n"));
-    }
-    out.push('}');
-    out
 }
