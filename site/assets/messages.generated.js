@@ -28,6 +28,12 @@ export const MESSAGES = {
   "sim_disable_failed": "Could not disable the in-world account. Please try again.",
   "sim_enable_failed": "Could not enable the in-world account. Please try again.",
   "grid_not_linked": "Your in-world account isn't linked yet. Please try again in a moment.",
+  "invalid_ban_type": "The selected ban type is invalid.",
+  "empty_ban_value": "Enter a value to ban.",
+  "invalid_user_id": "The User ID must be a valid UUID.",
+  "invalid_ip_address": "The IP address must be a valid IPv4 or IPv6 address.",
+  "invalid_id0": "The hardware ID (ID0) is invalid.",
+  "invalid_grid_url": "The grid address must be a valid HTTP or HTTPS URL.",
 };
 
 export const INFOS = {

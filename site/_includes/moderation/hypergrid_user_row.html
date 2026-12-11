@@ -1,7 +1,54 @@
-<div class="admin-row">
-    <span class="user-id">__USER_ID__</span>
-    <span>__IP_ADDRESS__</span>
-    <span>__ID0__</span>
-    <span>__GRID__</span>
-    <span>__LAST_ACCESS__</span>
-</div>
+<details class="admin-row hypergrid-user-row">
+  <summary class="row-summary">
+    <span class="summary-name">
+      <strong>__USER_NAME__</strong>
+      <span class="muted">#__USER_ID__</span>
+    </span>
+    <span class="summary-email">__IP_ADDRESS__</span>
+    <span class="summary-role">__GRID__</span>
+    <span class="summary-login">__LAST_ACCESS__</span>
+  </summary>
+
+  <div class="row-body">
+    <p><strong>User:</strong> __USER_NAME__</p>
+    <p><strong>User ID:</strong> __USER_ID__</p>
+    <p><strong>IP Address:</strong> __IP_ADDRESS__</p>
+    <p><strong>Hardware ID (ID0):</strong> __ID0__</p>
+    <p><strong>Grid:</strong> __GRID__</p>
+    <p><strong>First Visit:</strong> __FIRST_VISIT__</p>
+    <p><strong>Last Visit:</strong> __LAST_ACCESS__</p>
+    <p><strong>Total Visits:</strong> __VISIT_COUNT__</p>
+
+    <div class="moderation-actions">
+      <form action="/plugins/bans/create" method="POST"
+            onsubmit="return confirm('Ban this user?');">
+        <input type="hidden" name="ban_type" value="user">
+        <input type="hidden" name="ban_value" value="__USER_ID__">
+        <input type="hidden" name="reason" value="Hypergrid moderation">
+        <button type="submit" class="button-danger">
+          Ban User
+        </button>
+      </form>
+
+      <form action="/plugins/bans/create" method="POST"
+            onsubmit="return confirm('Ban this IP address?');">
+        <input type="hidden" name="ban_type" value="ip">
+        <input type="hidden" name="ban_value" value="__IP_ADDRESS__">
+        <input type="hidden" name="reason" value="Hypergrid moderation">
+        <button type="submit" class="button-danger">
+          Ban IP
+        </button>
+      </form>
+
+      <form action="/plugins/bans/create" method="POST"
+            onsubmit="return confirm('Ban this hardware ID?');">
+        <input type="hidden" name="ban_type" value="id0">
+        <input type="hidden" name="ban_value" value="__ID0__">
+        <input type="hidden" name="reason" value="Hypergrid moderation">
+        <button type="submit" class="button-danger">
+          Ban Hardware
+        </button>
+      </form>
+    </div>
+  </div>
+</details>

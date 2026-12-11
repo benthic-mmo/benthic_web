@@ -518,6 +518,7 @@ dependencies = [
  "serde_yaml",
  "sqlx",
  "thiserror",
+ "url",
  "uuid",
  "validator-rs",
 ]

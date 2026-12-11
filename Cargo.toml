@@ -32,6 +32,7 @@ uuid = { version = "1.29.3", features = ["v4"] }
 actix-governor = "0.10.0"
 thiserror = "2.0.21"
 anyhow = "1.0.105"
+url = "2.5.9"
 
 [build-dependencies]
 serde = {version = "1.0.229", features = ["derive"]}

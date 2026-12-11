@@ -1,6 +1,9 @@
 use crate::{
-    SiteConfig,
-    db::{BanRow, delete_ban, list_bans_page},
+    RedirectTarget, SiteConfig,
+    notices::{AppError, redirect_with_error},
+    plugins::bans_db::{
+        BanRow, HypergridUser, create_ban, delete_ban, list_bans_page, list_hypergrid_users_page,
+    },
     render_page,
     routes::auth::RequireModerator,
 };
@@ -10,8 +13,11 @@ use actix_web::{
 };
 use log::error;
 use serde::Deserialize;
-use sqlx::{FromRow, SqlitePool, sqlite::SqlitePoolOptions};
+use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
+use std::net::IpAddr;
 use std::path::PathBuf;
+use url::Url;
+use uuid::Uuid;
 
 const JEKYLL_PLUGINS_BANS_HYPERGRID: &str = "plugins/bans/hypergrid/index.html";
 const JEKYLL_PLUGINS_BANS_EMAIL: &str = "plugins/bans/email/index.html";
@@ -62,51 +68,13 @@ fn default_page() -> i64 {
     1
 }
 
-#[derive(Debug, FromRow)]
-struct HypergridUser {
-    user_id: Option<String>,
-    ip: Option<String>,
-    id0: Option<String>,
-    grid: Option<String>,
-    created_at: String,
-}
-
-async fn list_hypergrid_users_page(
-    pool: &SqlitePool,
-    page: i64,
-    per_page: i64,
-) -> Result<(Vec<HypergridUser>, i64), sqlx::Error> {
-    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_log")
-        .fetch_one(pool)
-        .await?;
-
-    let users = sqlx::query_as::<_, HypergridUser>(
-        "SELECT user_id, ip, id0, grid, created_at
-         FROM user_log
-         ORDER BY created_at DESC, id DESC
-         LIMIT ?1 OFFSET ?2",
-    )
-    .bind(per_page)
-    .bind(page.saturating_sub(1).saturating_mul(per_page))
-    .fetch_all(pool)
-    .await?;
-
-    Ok((users, total))
-}
-
 fn render_hypergrid_user(user: &HypergridUser) -> String {
     HYPERGRID_USER_ROW_TPL
-        .replace(
-            "__USER_ID__",
-            &esc(user.user_id.as_deref().unwrap_or("Unknown")),
-        )
-        .replace(
-            "__IP_ADDRESS__",
-            &esc(user.ip.as_deref().unwrap_or("Unknown")),
-        )
-        .replace("__ID0__", &esc(user.id0.as_deref().unwrap_or("Unknown")))
-        .replace("__GRID__", &esc(user.grid.as_deref().unwrap_or("Unknown")))
-        .replace("__LAST_ACCESS__", &esc(&user.created_at))
+        .replace("__USER_ID__", &esc(&user.user_id))
+        .replace("__IP_ADDRESS__", &esc(&user.ip))
+        .replace("__ID0__", &esc(&user.id0))
+        .replace("__GRID__", &esc(&user.grid))
+        .replace("__LAST_ACCESS__", &esc(&user.last_visit))
 }
 
 pub async fn moderation_hypergrid(
@@ -225,14 +193,18 @@ pub async fn moderation_create_ban(
         "id0" => BanType::Id0,
         "grid" => BanType::Grid,
         _ => {
-            return HttpResponse::BadRequest().body("Invalid ban type");
+            return redirect_with_error(RedirectTarget::HypergridBans, AppError::InvalidBanType);
         }
     };
 
     let value = form.ban_value.trim();
 
     if value.is_empty() {
-        return HttpResponse::BadRequest().body("Ban value cannot be empty");
+        return redirect_with_error(RedirectTarget::HypergridBans, AppError::EmptyBanValue);
+    }
+
+    if let Err(error) = validate_ban_value(ban_type, value) {
+        return redirect_with_error(RedirectTarget::HypergridBans, error);
     }
 
     let reason = form
@@ -243,7 +215,7 @@ pub async fn moderation_create_ban(
 
     match create_ban(
         pool.get_ref(),
-        ban_type,
+        ban_type.as_str(),
         value,
         reason,
         Some(actor.0.id),
@@ -258,7 +230,38 @@ pub async fn moderation_create_ban(
         Err(e) => {
             error!("moderation_create_ban: failed creating ban: {e}");
 
-            HttpResponse::InternalServerError().body("Could not create ban")
+            redirect_with_error(RedirectTarget::HypergridBans, AppError::DbError)
+        }
+    }
+}
+
+fn validate_ban_value(ban_type: BanType, value: &str) -> Result<(), AppError> {
+    match ban_type {
+        BanType::User => uuid::Uuid::parse_str(value)
+            .map(|_| ())
+            .map_err(|_| AppError::InvalidUserId),
+
+        BanType::Ip => value
+            .parse::<std::net::IpAddr>()
+            .map(|_| ())
+            .map_err(|_| AppError::InvalidIpAddress),
+
+        BanType::Id0 => {
+            if value.trim().is_empty() {
+                Err(AppError::InvalidId0)
+            } else {
+                Ok(())
+            }
+        }
+
+        BanType::Grid => {
+            let url = url::Url::parse(value).map_err(|_| AppError::InvalidGridUrl)?;
+
+            if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+                return Err(AppError::InvalidGridUrl);
+            }
+
+            Ok(())
         }
     }
 }
@@ -267,7 +270,6 @@ pub async fn moderation_create_ban(
 pub struct DeleteBanForm {
     pub ban_id: i64,
 }
-
 pub async fn moderation_delete_ban(
     _actor: RequireModerator,
     form: web::Form<DeleteBanForm>,
@@ -387,8 +389,6 @@ fn render_ban_row(
         .map(esc)
         .unwrap_or_else(|| "No reason provided".into());
 
-    let created = fmt_ts(ban.created_at);
-
     let expires = ban
         .expires_at
         .as_deref()
@@ -420,7 +420,7 @@ fn render_ban_row(
         .replace("__BAN_TYPE__", &esc(&ban.ban_type))
         .replace("__BAN_VALUE__", &value)
         .replace("__BAN_REASON__", &reason)
-        .replace("__BAN_CREATED__", &created)
+        .replace("__BAN_CREATED__", &ban.created_at)
         .replace("__BAN_EXPIRES__", &expires)
         .replace(
             "__CREATED_BY__",
@@ -471,12 +471,6 @@ fn esc(value: &str) -> String {
     html_escape::encode_text(value).into_owned()
 }
 
-fn fmt_ts(timestamp: i64) -> String {
-    chrono::DateTime::from_timestamp(timestamp, 0)
-        .map(|date| date.format("%Y-%m-%d %H:%M UTC").to_string())
-        .unwrap_or_else(|| "—".into())
-}
-
 /// Type of ban.
 #[derive(Debug, Clone, Copy)]
 pub enum BanType {
@@ -499,23 +493,4 @@ impl BanType {
             Self::Grid => "grid",
         }
     }
-}
-
-pub async fn create_ban(
-    pool: &SqlitePool,
-    ban_type: BanType,
-    value: &str,
-    reason: Option<&str>,
-    created_by: Option<i64>,
-    expires_at: Option<&str>,
-) -> Result<(), sqlx::Error> {
-    crate::db::create_ban(
-        pool,
-        ban_type.as_str(),
-        value,
-        reason,
-        created_by,
-        expires_at,
-    )
-    .await
 }

@@ -4,19 +4,20 @@
       <strong>__USER_NAME__</strong>
       <span class="muted">#__USER_ID__</span>
     </span>
-    <span class="summary-email">__USER_EMAIL__</span>
-    <span class="summary-role">__GRID_NAME__</span>
+    <span class="summary-email">__BAN_REASON__</span>
     <span class="summary-login">__BAN_CREATED__</span>
   </summary>
   <div class="row-body">
     <p><strong>User:</strong> __USER_NAME__ (#__USER_ID__)</p>
-    <p><strong>Email:</strong> __USER_EMAIL__</p>
-    <p><strong>Grid:</strong> __GRID_NAME__</p>
+    __EMAIL_ROW__
+    __GRID_ROW__
     <p><strong>Principal ID:</strong> __PRINCIPAL_ID__</p>
+    <p><strong>Reason:</strong> __BAN_REASON__</p>
     <p><strong>Ban created:</strong> __BAN_CREATED__</p>
     __ACTIONS__
   </div>
 </details>
+<style>
 .admin-row.is-pending-deletion {
     opacity: 0.55;
     color: var(--text-muted);

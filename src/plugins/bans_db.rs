@@ -10,7 +10,7 @@ pub struct BanRow {
     pub ban_value: String,
     pub reason: Option<String>,
     pub created_by: Option<i64>,
-    pub created_at: i64,
+    pub created_at: String,
     pub expires_at: Option<String>,
 }
 
@@ -106,6 +106,7 @@ pub struct HypergridUser {
     pub id0: String,
     pub grid: String,
     pub created_at: String,
+    pub last_visit: String,
 }
 
 pub async fn list_hypergrid_users_page(
@@ -118,7 +119,7 @@ pub async fn list_hypergrid_users_page(
         .await?;
 
     let users = sqlx::query_as::<_, HypergridUser>(
-        "SELECT id, user_id, ip, id0, grid, created_at
+        "SELECT id, user_id, ip, id0, grid, created_at, last_visit
          FROM user_log
          ORDER BY created_at DESC, id DESC
          LIMIT ?1 OFFSET ?2",

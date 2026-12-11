@@ -45,6 +45,12 @@ macro_rules! error_table {
             (FailedToDisableSimAccount,  "sim_disable_failed",           "Could not disable the in-world account. Please try again."),
             (FailedToEnableSimAccount,   "sim_enable_failed",            "Could not enable the in-world account. Please try again."),
             (GridNotLinked,              "grid_not_linked",              "Your in-world account isn't linked yet. Please try again in a moment."),
+            (InvalidBanType,             "invalid_ban_type",             "The selected ban type is invalid."),
+            (EmptyBanValue,              "empty_ban_value",              "Enter a value to ban."),
+            (InvalidUserId,              "invalid_user_id",              "The User ID must be a valid UUID."),
+            (InvalidIpAddress,           "invalid_ip_address",           "The IP address must be a valid IPv4 or IPv6 address."),
+            (InvalidId0,                 "invalid_id0",                  "The hardware ID (ID0) is invalid."),
+            (InvalidGridUrl,             "invalid_grid_url",             "The grid address must be a valid HTTP or HTTPS URL."),
         }
     };
 }
@@ -76,7 +82,6 @@ macro_rules! info_table {
         }
     };
 }
-
 
 use crate::RedirectTarget;
 
@@ -168,7 +173,7 @@ pub(crate) fn redirect_with_info(target: RedirectTarget, code: AppInfo) -> HttpR
 
     info!(
         target: "redirect_info",
-        "path={} code={} variant={:?}",
+        "path={} code={} a{:?}",
         path,
         key,
         code,
