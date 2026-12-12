@@ -81,7 +81,7 @@ pub async fn list_users_page(
 pub async fn list_pending_for_admin(pool: &SqlitePool) -> Result<Vec<AdminUserRow>, sqlx::Error> {
     sqlx::query_as::<_, AdminUserRow>(
         r#"
-        SELECT id, first_name, last_name, email, role, created_at, last_login, reason, enabled, approved
+        SELECT id, first_name, last_name, email, role, created_at, last_login, reason, enabled, approved, mark_for_deletion
         FROM users
         WHERE approved = 0 OR (approved = 1 AND verified = 0)
         ORDER BY created_at ASC
@@ -182,5 +182,27 @@ pub async fn set_role(pool: &SqlitePool, user_id: i64, role: i64) -> Result<bool
         .bind(user_id)
         .execute(pool)
         .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+pub async fn update_pending_confirmation_token(
+    pool: &SqlitePool,
+    user_id: i64,
+    token: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        r#"
+        UPDATE users
+        SET verification_token = ?
+        WHERE id = ?
+          AND approved = 1
+          AND verified = 0
+        "#,
+    )
+    .bind(token)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+
     Ok(result.rows_affected() == 1)
 }

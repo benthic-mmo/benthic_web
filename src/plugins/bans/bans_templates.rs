@@ -7,13 +7,17 @@ const JEKYLL_PLUGINS_BANS_HYPERGRID: &str = "plugins/bans/hypergrid/index.html";
 const PATH_HYPERGRID: &str = "/plugins/bans/hypergrid";
 const PATH_BANS_DELETE: &str = "/plugins/bans/delete";
 
-const USER_ROW_TPL: &str = include_str!("../../../site/_includes/plugins/bans/user_ban_row.html");
-const IP_ROW_TPL: &str = include_str!("../../../site/_includes/plugins/bans/ip_ban_row.html");
-const GRID_ROW_TPL: &str = include_str!("../../../site/_includes/plugins/bans/grid_ban_row.html");
+const USER_ROW_TPL: &str =
+    include_str!("../../../site/_includes/plugins/bans/rows/user_ban_row.html");
+const IP_ROW_TPL: &str = include_str!("../../../site/_includes/plugins/bans/rows/ip_ban_row.html");
+const GRID_ROW_TPL: &str =
+    include_str!("../../../site/_includes/plugins/bans/rows/grid_ban_row.html");
 const HARDWARE_ROW_TPL: &str =
-    include_str!("../../../site/_includes/plugins/bans/hardware_ban_row.html");
+    include_str!("../../../site/_includes/plugins/bans/rows/hardware_ban_row.html");
 const HYPERGRID_USER_ROW_TPL: &str =
-    include_str!("../../../site/_includes/plugins/bans/hypergrid_user_row.html");
+    include_str!("../../../site/_includes/plugins/bans/rows/hypergrid_user_row.html");
+const BAN_ACTIONS_TPL: &str =
+    include_str!("../../../site/_includes/plugins/bans/actions/ban_actions.html");
 
 /// `sections` is `[user, ip, grid, id0]`, each a `(rows, total)` pair.
 pub(crate) fn render_hypergrid_page(
@@ -120,23 +124,10 @@ fn render_ban_row(
         .map(esc)
         .unwrap_or_else(|| "Never".into());
 
-    let actions = format!(
-        r#"
-        <div class="moderation-actions">
-            <form action="{action}" method="POST"
-                  onsubmit="return confirm('Remove this ban?');">
-                <input type="hidden" name="ban_id" value="{ban_id}">
-                <input type="hidden" name="ban_type" value="{ban_type}">
-                <button type="submit" class="button-danger">
-                    Remove Ban
-                </button>
-            </form>
-        </div>
-        "#,
-        action = PATH_BANS_DELETE,
-        ban_id = ban.id,
-        ban_type = esc(&ban.ban_type),
-    );
+    let actions = BAN_ACTIONS_TPL
+        .replace("__DELETE_ACTION__", PATH_BANS_DELETE)
+        .replace("__BAN_ID__", &ban.id.to_string())
+        .replace("__BAN_TYPE__", &esc(&ban.ban_type));
 
     template
         .replace(value_placeholder, &value)

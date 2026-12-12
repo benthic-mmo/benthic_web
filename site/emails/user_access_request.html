@@ -27,19 +27,5 @@ permalink: /emails/user_access_request.html
   </div>
 </div>
 <style>
-<style>
-  .email_content { text-align: center; }
-  .email_content .email-button,
-  .email_content .email-button:visited,
-  .email_content .email-button:hover,
-  .email_content .email-button:focus {
-    display: inline-block;
-    background-color: {{ site.data.config.colors.tertiary }};
-    color: {{ site.data.config.colors.base }};
-    padding: 0.9rem 5rem;
-    border-radius: 12px;
-    font-weight: 600;
-    font-size: 1.1rem;
-    text-decoration: none;
-  }
+  {% include styles/email.css %}
 </style>

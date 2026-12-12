@@ -1,35 +1,8 @@
-<div id="error-overlay" class="error-overlay" role="alert" aria-live="assertive"></div>
+<div id="info-overlay"  class="notice-overlay notice-info"  role="status" aria-live="polite"></div>
+<div id="error-overlay" class="notice-overlay notice-error" role="alert"  aria-live="assertive"></div>
 <style>
-  .error-overlay {
-    position: fixed;
-    top: 5.5rem;
-    right: 1.5rem;
-    z-index: 9999;
-    display: none;
-    max-width: 360px;
-    opacity: 1;
-    transition: opacity 1.2s ease;
-    pointer-events: none;
-  }
-  .error-overlay.visible { display: block; }
-  .error-overlay.fade-out { opacity: 0; }
-  .error-overlay .error-card {
-    padding: 1rem 1.4rem;
-    border-radius: 14px;
-    background: #fde8e8;
-    border: 1.5px solid #f5b5b5;
-    color: #8a1f1f;
-    font: 500 0.95rem/1.4 'Segoe UI', Roboto, system-ui, sans-serif;
-    text-align: left;
-    box-shadow: 0 16px 32px -12px rgba(0, 0, 0, 0.35);
-  }
-  .error-overlay .error-card.info {
-    background: #e8f5e9;
-    border-color: #a5d6a7;
-    color: #1b5e20;
-  }
+  {% include styles/notices.css %}
 </style>
-
 <script type="module">
   import { MESSAGES, INFOS } from "/assets/messages.generated.js";
 
@@ -40,10 +13,10 @@
     const code = errCode || infoCode;
     if (!code) return;
 
-    const overlay = document.getElementById("error-overlay");
+    const isError = Boolean(errCode);
+    const overlay = document.getElementById(isError ? "error-overlay" : "info-overlay");
     if (!overlay) return;
 
-    const isError = Boolean(errCode);
     const map = isError ? MESSAGES : INFOS;
     const fallback = isError
       ? "Something went wrong. Please try again."
@@ -51,8 +24,8 @@
     const message = map[code] || fallback;
 
     const card = document.createElement("div");
-    card.className = "error-card" + (isError ? "" : " info");
-    card.textContent = message;          // textContent avoids XSS
+    card.className = "notice-card";
+    card.textContent = message;
     overlay.replaceChildren(card);
 
     overlay.classList.remove("fade-out");

@@ -1,0 +1,35 @@
+:root {
+  --tertiary: {{ site.data.settings.colors.tertiary }};
+  --tertiary-darker: {{ site.data.settings.colors.tertiary_darker }};
+}
+
+[hidden] {
+    display: none !important;
+}
+
+body {
+  margin: 0;
+  font-family: sans-serif;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(
+    {{ site.data.settings.colors.primary }} 5%,
+    {{ site.data.settings.colors.gradient_1 }} 60%,
+    {{ site.data.settings.colors.base }} 100%
+  );
+}
+
+a,
+a:visited,
+a:hover,
+a:focus {
+  color: {{ site.data.settings.colors.tertiary }};
+  font-weight: bold;
+  text-decoration: none;
+}
+
+h1, h2, h3 {
+  font-weight: bold;
+  color: {{ site.data.settings.colors.tertiary }};
+}

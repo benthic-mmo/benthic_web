@@ -10,12 +10,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{ site.title }} – {{ page.title | default: "" }}</title>
+
   {% include styles.html %}
 </head>
 <body>
 
-  {% include error.html %}
-  {% include info.html %}
+  {% include notices.html %}
 
   <main class="content">
     {{ content }}
@@ -27,11 +27,5 @@
 
 </html>
 <style>
-body.error-page {
-    background: linear-gradient(
-        color-mix(in srgb, {{ site.data.settings.colors.primary }} 55%, black) 5%,
-        color-mix(in srgb, {{ site.data.settings.colors.gradient_1 }} 55%, black) 60%,
-        color-mix(in srgb, {{ site.data.settings.colors.base }} 55%, black) 100%
-    );
-}
+  {% include styles/decoration.css %}
 </style>

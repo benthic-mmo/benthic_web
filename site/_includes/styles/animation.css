@@ -1,0 +1,14 @@
+.bounce {
+  -webkit-animation: mover 2s infinite alternate;
+  animation: mover 2s infinite alternate;
+}
+
+@-webkit-keyframes mover {
+  0%   { transform: translatey(0) rotate(0deg); }
+  100% { transform: translatey(-20px); }
+}
+
+@keyframes mover {
+  0%   { transform: translatey(0); }
+  100% { transform: translatey(-20px); }
+}

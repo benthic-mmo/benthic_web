@@ -1,0 +1,15 @@
+.bubble--max {
+  max-width: 1000px;
+  width: 100%;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.info-bubble {
+  margin-top: 4rem;
+  text-align: center;
+}
+
+.error-content {
+  text-align: center;
+}

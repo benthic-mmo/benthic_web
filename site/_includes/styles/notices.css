@@ -1,0 +1,35 @@
+.notice-overlay {
+  position: fixed;
+  top: 5.5rem;
+  right: 1.5rem;
+  z-index: 9999;
+  display: none;
+  max-width: 360px;
+  opacity: 1;
+  transition: opacity 1.2s ease;
+  pointer-events: none;
+}
+
+.notice-overlay.visible { display: block; }
+.notice-overlay.fade-out { opacity: 0; }
+
+.notice-overlay .notice-card {
+  padding: 1rem 1.4rem;
+  border-radius: 14px;
+  border: 1.5px solid;
+  font: 500 0.95rem/1.4 'Segoe UI', Roboto, system-ui, sans-serif;
+  text-align: left;
+  box-shadow: 0 16px 32px -12px rgba(0, 0, 0, 0.35);
+}
+
+.notice-overlay.notice-error .notice-card {
+  background: #fde8e8;
+  border-color: #f5b5b5;
+  color: #8a1f1f;
+}
+
+.notice-overlay.notice-info .notice-card {
+  background: #e6f6ec;
+  border-color: #a8dbb8;
+  color: #1e5b3a;
+}

@@ -1,0 +1,86 @@
+.account-menu .menu {
+  list-style: none;
+  padding-left: 0;
+  margin: 0;
+}
+
+.account-menu .menu-group { margin-bottom: 1.25rem; }
+
+.account-menu .menu-group-title {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  opacity: 0.7;
+  margin-bottom: 0.4rem;
+  color: {{ site.data.settings.colors.tertiary }};
+}
+
+.account-menu .menu-sub {
+  list-style: none;
+  padding-left: 1rem;
+  margin: 0;
+  border-left: 2px solid {{ site.data.settings.colors.primary_lighter }};
+}
+
+.account-menu .menu-sub li { margin: 0.25rem 0; }
+
+.account-menu .menu-sub a {
+  display: block;
+  padding: 0.3rem 0.25rem;
+  text-decoration: none;
+  color: inherit;
+}
+
+.account-menu .menu-sub a:hover {
+  color: {{ site.data.settings.colors.tertiary_darker }};
+}
+
+.account-menu .menu-sub a.danger {
+  color: {{ site.data.settings.colors.danger | default: site.data.settings.colors.tertiary_darker }};
+}
+
+.account-menu hr {
+  border: 0;
+  border-top: 1px solid {{ site.data.settings.colors.primary_lighter }};
+  margin: 1rem 0;
+}
+
+/* Shared: account sub-pages (change password / email / delete) */
+.change-password-page,
+.email-change-page,
+.delete-account-page {
+  display: flex;
+  justify-content: center;
+}
+
+.change-password-page > .bubble,
+.email-change-page > .bubble,
+.delete-account-page > .bubble {
+  width: 100%;
+  max-width: 800px;
+}
+
+.change-password-page > .bubble > h1,
+.email-change-page > .bubble > h1,
+.delete-account-page > .bubble > h1 {
+  font-size: 3rem;
+  letter-spacing: -0.01em;
+  text-align: center;
+}
+
+.change-password-form,
+.email-change-form,
+.delete-account-form {
+  padding: 2rem;
+}
+
+.change-password-form form,
+.email-change-form form,
+.delete-account-form form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin-top: 6rem;
+}

@@ -1,0 +1,41 @@
+/* Shared: any auth page is a centered flex row with a capped bubble. */
+.signup-page,
+.login-page,
+.forgot-password-page,
+.password-page {
+  display: flex;
+  justify-content: center;
+}
+
+.signup-page > .bubble,
+.login-page > .bubble,
+.forgot-password-page > .bubble,
+.password-page > .bubble {
+  width: 100%;
+  max-width: 800px;
+}
+
+.signup-page > .bubble > h1,
+.login-page > .bubble > h1,
+.forgot-password-page > .bubble > h1,
+.password-page > .bubble > h1 {
+  font-size: 3rem;
+  letter-spacing: -0.01em;
+  text-align: center;
+}
+
+.signup-form,
+.forgot-password-form,
+.password-form {
+  padding: 2rem;
+}
+
+.password-page .info-bubble {
+  margin-top: 4rem;
+  text-align: center;
+}
+
+.forgot-row {
+  text-align: center;
+  margin: 0.75rem 0 1rem;
+}

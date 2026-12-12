@@ -25,6 +25,7 @@ use crate::{
             users_db::{
                 approve_pending_user, delete_user, force_password_reset, list_pending_for_admin,
                 list_users_page, mark_user_for_deletion, set_enabled, set_role,
+                update_pending_confirmation_token,
             },
             users_templates::{can_moderate, render_users_page},
         },
@@ -448,4 +449,78 @@ pub async fn mod_disable_login(
             redirect_with_error(RedirectTarget::ModerationUsers, DbError)
         }
     }
+}
+
+/// Resend the confirmation email for an already-approved account.
+pub async fn mod_resend_confirmation(
+    actor: RequireModerator,
+    form: web::Form<TargetUserForm>,
+    cfg: web::Data<SiteConfig>,
+    token_key: web::Data<String>,
+    pool: web::Data<SqlitePool>,
+) -> HttpResponse {
+    let target = match find_by_id(pool.get_ref(), form.user_id).await {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            return redirect_with_error(RedirectTarget::ModerationUsers, NotFound);
+        }
+        Err(e) => {
+            error!(
+                "mod_resend_confirmation: find_by_id failed for {}: {e}",
+                form.user_id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
+    };
+
+    if !can_moderate(&actor.0, target.role, target.id) {
+        return redirect_with_error(RedirectTarget::ModerationUsers, Forbidden);
+    }
+
+    let token = match confirm_email::generate_token_with_expiration(
+        target.email.clone(),
+        token_key.get_ref().clone(),
+        3600,
+    ) {
+        Ok(token) => token,
+        Err(e) => {
+            error!(
+                "mod_resend_confirmation: token generation failed for user {}: {e}",
+                target.id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, ServerError);
+        }
+    };
+
+    match update_pending_confirmation_token(pool.get_ref(), target.id, &token).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return redirect_with_info(RedirectTarget::ModerationUsers, AlreadyVerified);
+        }
+        Err(e) => {
+            error!(
+                "mod_resend_confirmation: token update failed for user {}: {e}",
+                target.id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
+    }
+
+    let url = format!(
+        "{}/confirm?token={}",
+        cfg.base_url.trim_end_matches('/'),
+        token
+    );
+
+    if let Err(e) =
+        send_challenge_email(&cfg, &target.email, &target.first_name, &url, Confirmation).await
+    {
+        error!(
+            "mod_resend_confirmation: email send failed for user {}: {e}",
+            target.id
+        );
+        return redirect_with_error(RedirectTarget::ModerationUsers, ServerError);
+    }
+
+    redirect_with_info(RedirectTarget::ModerationUsers, ApprovalSent)
 }

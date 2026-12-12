@@ -6,27 +6,31 @@ mod routes;
 mod sim_management;
 
 use crate::{
-    grid::generate_accounts::import_opensim_users,
+    grid::{
+        generate_accounts::import_opensim_users,
+        health::{GridStatus, check_grid_reachable, health, start_grid_monitor},
+    },
     main_templates::{current_user, render_page},
     sim_management::{
         plugins::plugin_manager,
         start_sim::{initialize_ini, initialize_opensim},
     },
 };
-use actix_governor::{Governor, GovernorConfigBuilder};
+use actix_governor::{
+    Governor, GovernorConfigBuilder, KeyExtractor, PeerIpKeyExtractor, SimpleKeyExtractionError,
+    governor::{NotUntil, clock::QuantaInstant},
+};
 use actix_session::{Session, SessionMiddleware, storage::CookieSessionStore};
 use actix_web::{
-    App, HttpResponse, HttpServer,
+    App, HttpResponse, HttpResponseBuilder, HttpServer,
     cookie::Key,
+    dev::ServiceRequest,
+    http::StatusCode,
     web::{self, Path},
 };
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::SqlitePoolOptions;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
 use std::{borrow::Cow, path::PathBuf, time::Duration};
 
 #[derive(Debug, Clone)]
@@ -391,6 +395,36 @@ fn content_type_for(path: &str) -> &'static str {
     }
 }
 
+// set up custom rate limit page.
+// it's cute. this is necessary.
+#[derive(Clone)]
+struct RateLimitKeyExtractor;
+impl KeyExtractor for RateLimitKeyExtractor {
+    type Key = std::net::IpAddr;
+    type KeyExtractionError = SimpleKeyExtractionError<&'static str>;
+
+    fn extract(&self, req: &ServiceRequest) -> Result<Self::Key, Self::KeyExtractionError> {
+        PeerIpKeyExtractor.extract(req)
+    }
+
+    fn exceed_rate_limit_response(
+        &self,
+        _negative: &NotUntil<QuantaInstant>,
+        mut response: HttpResponseBuilder,
+    ) -> HttpResponse {
+        let body = JekyllAssets::get("rate_limit/index.html")
+            .map(|file| file.data.into_owned())
+            .unwrap_or_else(|| {
+                b"<h1>Too many requests</h1><p>Please try again shortly.</p>".to_vec()
+            });
+
+        response
+            .status(StatusCode::TOO_MANY_REQUESTS)
+            .content_type("text/html; charset=utf-8")
+            .body(body)
+    }
+}
+
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -483,9 +517,7 @@ async fn main() -> std::io::Result<()> {
     // check if the robust instance from the config is accessible
     let grid_url = cfg.grid_url.clone();
     let initially_available = check_grid_reachable(&http_client, &grid_url).await.is_ok();
-
     let grid_status = GridStatus::new(initially_available);
-
     if initially_available {
         log::info!("ROBUST reachable at {}", grid_url);
     } else {
@@ -495,37 +527,7 @@ async fn main() -> std::io::Result<()> {
         );
     }
 
-    // if the instance isn't accessible, take down the site and put it into maintenence mode.
-    // check every 10 seconds to see if it has come back online.
-    {
-        let client = http_client.clone();
-        let url = grid_url.clone();
-        let status = grid_status.clone();
-
-        actix_web::rt::spawn(async move {
-            let mut interval = actix_web::rt::time::interval(Duration::from_secs(10));
-
-            loop {
-                interval.tick().await;
-
-                let available = check_grid_reachable(&client, &url).await.is_ok();
-
-                let previous = status.is_available();
-
-                if available != previous {
-                    if available {
-                        log::info!("OpenSim is reachable again. Website restored.");
-                    } else {
-                        log::warn!(
-                            "OpenSim became unreachable. Website entering maintenance mode."
-                        );
-                    }
-                }
-
-                status.set_available(available);
-            }
-        });
-    }
+    start_grid_monitor(http_client.clone(), grid_url.clone(), grid_status.clone());
 
     let site_config = web::Data::new(cfg);
 
@@ -535,6 +537,7 @@ async fn main() -> std::io::Result<()> {
 
     // create a governor to ensure the site doesn't get DDOSsed
     let governor_conf = GovernorConfigBuilder::default()
+        .key_extractor(RateLimitKeyExtractor)
         .seconds_per_request(2)
         .burst_size(20)
         .use_headers()
@@ -578,53 +581,4 @@ async fn main() -> std::io::Result<()> {
     .bind(("127.0.0.1", 8080))?
     .run()
     .await
-}
-
-// simple check to see if the grid is online
-async fn check_grid_reachable(client: &reqwest::Client, grid_url: &str) -> Result<(), String> {
-    let url = format!("{}/accounts", grid_url.trim_end_matches('/'));
-
-    client
-        .get(&url)
-        .timeout(std::time::Duration::from_secs(5))
-        .send()
-        .await
-        .map(|_| ())
-        .map_err(|e| format!("ROBUST at {} is unreachable: {}", grid_url, e))
-}
-
-// simple health endpoint to display the health of the server. if it's online.
-async fn health(
-    client: web::Data<reqwest::Client>,
-    grid_url: web::Data<String>,
-) -> actix_web::HttpResponse {
-    let url = format!("{}/accounts", grid_url.as_str());
-    match client.get(&url).send().await {
-        Ok(_) => actix_web::HttpResponse::Ok().body("ok"),
-        Err(e) => {
-            log::error!("health: ROBUST unreachable: {e}");
-            actix_web::HttpResponse::ServiceUnavailable().body("grid unreachable")
-        }
-    }
-}
-
-/// form to check if the grid is available
-#[derive(Clone)]
-pub struct GridStatus {
-    available: Arc<AtomicBool>,
-}
-impl GridStatus {
-    pub fn new(available: bool) -> Self {
-        Self {
-            available: Arc::new(AtomicBool::new(available)),
-        }
-    }
-
-    pub fn is_available(&self) -> bool {
-        self.available.load(Ordering::Relaxed)
-    }
-
-    pub fn set_available(&self, available: bool) {
-        self.available.store(available, Ordering::Relaxed);
-    }
 }

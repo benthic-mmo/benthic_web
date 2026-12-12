@@ -1,0 +1,13 @@
+<div class="row-actions">
+  <form
+    class="inline-action"
+    action="__DELETE_ACTION__"
+    method="POST"
+    onsubmit="return confirm('Remove this ban?');">
+    <input type="hidden" name="ban_id" value="__BAN_ID__">
+    <input type="hidden" name="ban_type" value="__BAN_TYPE__">
+    <button type="submit" class="btn-mini danger">
+      Remove Ban
+    </button>
+  </form>
+</div>

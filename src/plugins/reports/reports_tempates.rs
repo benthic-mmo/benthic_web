@@ -6,7 +6,11 @@ const JEKYLL_PLUGINS_REPORTS: &str = "plugins/reports/index.html";
 const PATH_REPORTS: &str = "/plugins/reports";
 
 const REPORT_ROW_TPL: &str =
-    include_str!("../../../site/_includes/plugins/reports/report_row.html");
+    include_str!("../../../site/_includes/plugins/reports/rows/report_row.html");
+const BAN_USER_ACTION_TPL: &str =
+    include_str!("../../../site/_includes/plugins/reports/actions/ban_user.html");
+const BAN_INSTANCE_ACTION_TPL: &str =
+    include_str!("../../../site/_includes/plugins/reports/actions/ban_instance.html");
 
 /// Render the full reports page from the shell template and row data.
 pub(crate) fn render_reports_page(
@@ -80,50 +84,29 @@ pub(crate) fn render_report(report: &AbuseReportRow) -> String {
             "__DETAILS_SECTION__",
             &report_section("Details", report.details.as_deref()),
         )
-        .replace(
-            "__BAN_USER_ACTION__",
-            &report
-                .abuser_id
-                .as_deref()
-                .map(|_| {
-                    format!(
-                        r#"
-                        <form action="/plugins/reports/ban-user" method="POST">
-                            <input type="hidden" name="report_id" value="{}">
-                            <input type="hidden" name="user_id" value="{}">
-                            <button type="submit" class="button button-danger">
-                                Ban User
-                            </button>
-                        </form>
-                        "#,
-                        report.id,
-                        esc(report.abuser_id.as_deref().unwrap_or_default())
-                    )
-                })
-                .unwrap_or_default(),
-        )
+        .replace("__BAN_USER_ACTION__", &render_ban_user_action(report))
         .replace(
             "__BAN_INSTANCE_ACTION__",
-            &report
-                .object_id
-                .as_deref()
-                .map(|object_id| {
-                    format!(
-                        r#"
-                        <form action="/plugins/reports/ban-instance" method="POST">
-                            <input type="hidden" name="report_id" value="{}">
-                            <input type="hidden" name="object_id" value="{}">
-                            <button type="submit" class="button button-danger">
-                                Ban Instance
-                            </button>
-                        </form>
-                        "#,
-                        report.id,
-                        esc(object_id)
-                    )
-                })
-                .unwrap_or_default(),
+            &render_ban_instance_action(report),
         )
+}
+
+fn render_ban_user_action(report: &AbuseReportRow) -> String {
+    match report.abuser_id.as_deref() {
+        Some(user_id) => BAN_USER_ACTION_TPL
+            .replace("__REPORT_ID__", &report.id.to_string())
+            .replace("__USER_ID__", &esc(user_id)),
+        None => String::new(),
+    }
+}
+
+fn render_ban_instance_action(report: &AbuseReportRow) -> String {
+    match report.object_id.as_deref() {
+        Some(object_id) => BAN_INSTANCE_ACTION_TPL
+            .replace("__REPORT_ID__", &report.id.to_string())
+            .replace("__OBJECT_ID__", &esc(object_id)),
+        None => String::new(),
+    }
 }
 
 fn report_field(label: &str, value: &str) -> String {

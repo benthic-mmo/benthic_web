@@ -3,11 +3,13 @@ use crate::{
     routes::moderation::email_db::EmailBanRow,
 };
 
-const JEKYLL_MODERATION_EMAIL: &str = "moderation/mail/index.html";
+const JEKYLL_MODERATION_EMAIL: &str = "moderation/email/index.html";
 const EMAIL_DOMAIN_ROW_TPL: &str =
     include_str!("../../../site/_includes/moderation/rows/email_domain_ban_row.html");
 const EMAIL_ROW_TPL: &str =
     include_str!("../../../site/_includes/moderation/rows/email_ban_row.html");
+const EMAIL_BAN_ACTIONS_TPL: &str =
+    include_str!("../../../site/_includes/moderation/actions/email_ban_actions.html");
 
 pub(crate) const PATH_EMAIL: &str = "/moderation/email";
 
@@ -71,22 +73,9 @@ fn render_email_ban_row(
         .map(esc)
         .unwrap_or_else(|| "Never".into());
 
-    let actions = format!(
-        r#"
-        <div class="moderation-actions">
-            <form action="/moderation/email/bans/delete" method="POST"
-                  onsubmit="return confirm('Remove this ban?');">
-                <input type="hidden" name="ban_id" value="{ban_id}">
-                <input type="hidden" name="ban_type" value="{ban_type}">
-                <button type="submit" class="button-danger">
-                    Remove Ban
-                </button>
-            </form>
-        </div>
-        "#,
-        ban_id = ban.id,
-        ban_type = esc(ban_type),
-    );
+    let actions = EMAIL_BAN_ACTIONS_TPL
+        .replace("__BAN_ID__", &ban.id.to_string())
+        .replace("__BAN_TYPE__", &esc(ban_type));
 
     template
         .replace(value_placeholder, &value)

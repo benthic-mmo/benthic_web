@@ -1,0 +1,25 @@
+.admin-row.is-pending-deletion {
+  opacity: 0.55;
+  color: #9aa0a6;              /* was var(--text-muted), undefined */
+}
+
+.admin-row.is-pending-deletion > summary {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.admin-row.is-pending-deletion .summary-name strong {
+  text-decoration: line-through;
+}
+
+
+.badge-danger {
+  color: #dc3545;
+  background: rgba(220, 53, 6, 0.12);
+  border: 1px solid rgba(220, 53, 69, 0.3);
+}
+
+.badge-warning {
+  color: #b7791f;
+  background: rgba(183, 121, 31, 0.12);
+  border: 1px solid rgba(183, 121, 31, 0.3);
+}

@@ -1,0 +1,43 @@
+.bubble {
+  background-color: {{ site.data.settings.colors.base }};
+  backdrop-filter: blur(8px);
+  border-radius: 25px;
+  padding: 20px;
+  color: {{ site.data.settings.colors.white }};
+  margin: 20px;
+  overflow: hidden;
+}
+
+.surface-mid      { background-color: {{ site.data.settings.colors.dark }}; }
+.surface-deep     { background-color: {{ site.data.settings.colors.darker }}; }
+.surface-elevated { background-color: {{ site.data.settings.colors.primary_darker }}; }
+.surface-dark     { background-color: {{ site.data.settings.colors.darkest }}; }
+.contrast         { background-color: {{ site.data.settings.colors.tertiary_darker }}; }
+.tertiary         { background-color: {{ site.data.settings.colors.primary_lighter }}; }
+.surface-dark .tertiary { background-color: {{ site.data.settings.colors.tertiary_contrast }}; }
+.image            { background-color: {{ site.data.settings.colors.grey }}; }
+
+.bubble .image img {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: inherit;
+}
+
+.on-dark { color: {{ site.data.settings.colors.primary_lighter }}; }
+.on-contrast { color: {{ site.data.settings.colors.base }}; }
+.on-tertiary { color: {{ site.data.settings.colors.tertiary }}; }
+
+.on-dark h1, .on-dark h2, .on-dark h3 {
+  color: {{ site.data.settings.colors.primary_lighter }};
+}
+.on-dark a, .on-dark a:hover, .on-dark a:focus {
+  color: {{ site.data.settings.colors.primary_desaturated }};
+}
+.on-contrast h1, .on-contrast h2, .on-contrast h3,
+.on-contrast a, .on-contrast a:visited {
+  color: {{ site.data.settings.colors.base }};
+}
+.on-tertiary h1, .on-tertiary h2, .on-tertiary h3 {
+  color: {{ site.data.settings.colors.tertiary_darker }};
+}

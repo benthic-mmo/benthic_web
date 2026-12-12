@@ -1,0 +1,18 @@
+.site-footer {
+  background-color: {{ site.data.settings.colors.base }};
+  color: {{ site.data.settings.colors.tertiary }};
+  text-align: center;
+  padding: 15px 20px;
+  font-size: 0.9rem;
+  position: relative;
+  bottom: 0;
+}
+
+.site-footer a {
+  color: {{ site.data.settings.colors.tertiary }};
+  text-decoration: underline;
+}
+
+.site-footer a:hover {
+  color: {{ site.data.settings.colors.tertiary_darker }};
+}

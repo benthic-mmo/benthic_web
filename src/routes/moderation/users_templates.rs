@@ -145,6 +145,7 @@ fn render_pending_row(u: &AdminUserRow, viewer: &UserSession) -> String {
     let approve_hidden = if can_act && !u.approved { "" } else { "hidden" };
     let reject_hidden = if can_act { "" } else { "hidden" };
     let approved_label_hidden = if u.approved { "" } else { "hidden" };
+    let resend_hidden = if can_act && u.approved { "" } else { "hidden" };
 
     PENDING_ROW_TPL
         .replace("__USER_ID__", &u.id.to_string())
@@ -156,6 +157,7 @@ fn render_pending_row(u: &AdminUserRow, viewer: &UserSession) -> String {
         .replace("__STATUS_CLASS__", status_class)
         .replace("__APPROVE_HIDDEN__", approve_hidden)
         .replace("__REJECT_HIDDEN__", reject_hidden)
+        .replace("__RESEND_HIDDEN__", resend_hidden)
         .replace("__APPROVED_LABEL_HIDDEN__", approved_label_hidden)
 }
 

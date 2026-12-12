@@ -1,0 +1,26 @@
+.email_confirmation {
+  text-align: center;
+}
+
+.email_confirmation .email-button,
+.email_confirmation .email-button:visited {
+  display: inline-block;
+  background-color: {{ site.data.settings.colors.tertiary }};
+  color: {{ site.data.settings.colors.base }};
+  padding: 0.9rem 2rem;
+  font: inherit;
+  font-size: 1.1rem;
+  font-weight: 600;
+  border: none;
+  border-radius: 12px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: filter 0.15s ease;
+}
+
+.email_confirmation .email-button:hover,
+.email_confirmation .email-button:focus {
+  color: {{ site.data.settings.colors.base }};
+  text-decoration: none;
+  filter: brightness(0.92);
+}

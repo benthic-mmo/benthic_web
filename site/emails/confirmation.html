@@ -10,18 +10,5 @@ permalink: /emails/confirmation.html
   <p>This link expires in 1 hour.</p>
 </div>
 <style>
-  .email_confirmation { text-align: center; }
-  .email_confirmation .email-button,
-  .email_confirmation .email-button:visited,
-  .email_confirmation .email-button:hover,
-  .email_confirmation .email-button:focus {
-    display: inline-block;
-    background-color: {{ site.data.config.colors.tertiary }};
-    color: {{ site.data.config.colors.base }};
-    padding: 0.9rem 5rem;
-    border-radius: 12px;
-    font-weight: 600;
-    font-size: 1.1rem;
-    text-decoration: none;
-  }
+  {% include styles/email.css %}
 </style>

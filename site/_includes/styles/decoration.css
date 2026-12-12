@@ -1,0 +1,11 @@
+.wavy {
+  padding-top: 60px;
+  color: {{ site.data.settings.colors.white }};
+  --mask:
+    radial-gradient(39.37px at 50% 55.5px, #000 99%, #0000 101%) calc(50% - 60px) 0/120px 100%,
+    radial-gradient(39.37px at 50% -25.5px, #0000 99%, #000 101%) 50% 30px/120px 100% repeat-x;
+  -webkit-mask: var(--mask);
+  mask: var(--mask);
+}
+
+.wavy .surface-dark img { opacity: 0.5; }

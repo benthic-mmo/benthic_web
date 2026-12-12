@@ -3,123 +3,68 @@ layout: default
 title: Main
 ---
 <div class="signup-page">
-<div class="bubble">
-<h1>Sign Up</h1>
-  <div class="bubble surface-elevated on-contrast wavy signup-form">
-    {% case site.data.settings.signups_allowed %}
-      {% when "open" %}
-        <form method="POST" action="/signup">
-          <div class="field">
-            <label for="first_name">First Name:</label>
-            <input type="text" id="first_name" name="first_name">
-          </div>
-          <div class="field">
-            <label for="last_name">Last Name:</label>
-            <input type="text" id="last_name" name="last_name">
-          </div>
-          <div class="field">
-            <label for="email">Email:</label>
-            <input type="email" id="email" name="email">
-          </div>
-          <button type="submit">Sign up</button>
-        </form>
+  <div class="bubble">
+    <h1>Sign Up</h1>
+    <div class="bubble surface-elevated on-contrast wavy signup-form">
+      {% case site.data.settings.signups_allowed %}
+        {% when "open" %}
+          <form method="POST" action="/signup" class="stack">
+            <div class="field">
+              <label for="first_name">First Name:</label>
+              <input type="text" id="first_name" name="first_name">
+            </div>
+            <div class="field">
+              <label for="last_name">Last Name:</label>
+              <input type="text" id="last_name" name="last_name">
+            </div>
+            <div class="field">
+              <label for="email">Email:</label>
+              <input type="email" id="email" name="email">
+            </div>
+            <button type="submit">Sign up</button>
+          </form>
 
-      {% when "request" %}
-        <div class="bubble contrast info-bubble">
-          <h3>{{ site.data.signup.approve }}</h3>
-        </div>
-
-        <form method="POST" action="/request_access">
-          <div class="field">
-            <label for="email">Email:</label>
-            <input type="email" id="email" name="email">
+        {% when "request" %}
+          <div class="bubble contrast info-bubble">
+            <h3>{{ site.data.signup.approve }}</h3>
           </div>
-          <div class="field">
-            <label for="first_name">First Name:</label>
-            <input type="text" id="first_name" name="first_name">
-          </div>
-          <div class="field">
-            <label for="last_name">Last Name:</label>
-            <input type="text" id="last_name" name="last_name">
-          </div>
-          <div class="field">
-            <label for="reason">Why do you want access?</label>
-            <textarea id="reason" name="reason" rows="4"></textarea>
-          </div>
-          <button type="submit">Request access</button>
-        </form>
 
-      {% when "closed" %}
-      <div class = "bubble contrast info-bubble">
-        <p class="signup-closed"><h3>{{ site.data.signup.closed }}</h3></p>
-      </div>
+          <form method="POST" action="/request_access" class="stack">
+            <div class="field">
+              <label for="first_name">First Name:</label>
+              <input type="text" id="first_name" name="first_name">
+            </div>
+            <div class="field">
+              <label for="last_name">Last Name:</label>
+              <input type="text" id="last_name" name="last_name">
+            </div>
+            <div class="field">
+              <label for="email">Email:</label>
+              <input type="email" id="email" name="email">
+            </div>
+            <div class="field">
+              <label for="reason">Why do you want access?</label>
+              <textarea id="reason" name="reason" rows="4"></textarea>
+            </div>
+            <button type="submit">Request access</button>
+          </form>
 
-  {% else %}
-      <div class = "bubble contrast info-bubble">
-    <p class="signup-closed">Signups are currently closed.</p>
-        </div>
+        {% when "closed" %}
+          <div class="bubble contrast info-bubble">
+            <p class="signup-closed"><h3>{{ site.data.signup.closed }}</h3></p>
+          </div>
 
-{% endcase %}  </div>
-</div>
+        {% else %}
+          <div class="bubble contrast info-bubble">
+            <p class="signup-closed">Signups are currently closed.</p>
+          </div>
+      {% endcase %}
+      <div class="wave-spacer" aria-hidden="true"></div>
+    </div>
+  </div>
 </div>
 <style>
-
-  .signup-form button {
-    min-width: 75%;
-    align-self: center;
-  }
-  .signup-page > .bubble {
-    width: 100%;
-    max-width: 800px
-  }
-  .signup-page {
-    display: flex;
-    justify-content: center;
-  }
-  .signup-page > .bubble > h1 {
-    font-size: 3rem;
-    letter-spacing: -0.01em;
-    text-align: center;
-  }
-  .signup-form {
-    padding: 2rem;
-  }
-  .signup-form form {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-    margin-top: 2rem;
-  .}
-  .signup-form .field {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 0.75rem;
-  }
-  .signup-form label {
-    font-size: 1.5rem;
-    font-weight: bold;
-    color: {{ site.data.settings.colors.tertiary }};
-    flex: 0 0 200px;
-  }
-  .signup-form input {
-    flex: 1;
-    padding: 0.7rem 0.9rem;
-    font: inherit;
-    font-size: 0.95rem;
-border: 3px solid {{ site.data.settings.colors.primary_lighter }};
-    border-radius: 12px;
-    outline: none;
-    transition: border-color .15s, box-shadow .15s, background .15s;
-  }
-@media (max-width: 600px) {
-  .signup-form .field {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.35rem;
-  }
-  .signup-form label {
-    flex: 0 0 auto;
-  }
-}
+  {% include styles/forms.css %}
+  {% include styles/auth.css %}
+  {% include styles/utilities.css %}
 </style>

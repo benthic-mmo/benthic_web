@@ -4,20 +4,20 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Benthic Web</title>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{ site.title }} – {{ page.title | default: "" }}</title>
-  {% include styles.html %}
+  <style>
+    {% include styles/base.css %}
+    {% include styles/surfaces.css %}
+    {% include styles/layout.css %}
+    {% include styles/decoration.css  %}
+    {% include styles/notices.css %}
+  </style>
 </head>
 <body>
 
   {% include header_base.html %}
   {% include navbar_base.html %}
-  {% include error.html %}
-  {% include info.html %}
+  {% include notices.html %}
 
   <main class="content">
     {{ content }}

@@ -1,0 +1,32 @@
+  .info-overlay {
+    position: fixed;
+    top: 5.5rem;
+    right: 1.5rem;
+    z-index: 9999;
+
+    display: none;
+    max-width: 360px;
+
+    opacity: 1;
+    transition: opacity 1.2s ease;
+    pointer-events: none;
+  }
+
+  .info-overlay.visible {
+    display: block;
+  }
+
+  .info-overlay.fade-out {
+    opacity: 0;
+  }
+
+  .info-overlay .success-card {
+    padding: 1rem 1.4rem;
+    border-radius: 14px;
+    background: #e6f6ec;
+    border: 1.5px solid #a8dbb8;
+    color: #1e5b3a;
+    font: 500 0.95rem/1.4 'Segoe UI', Roboto, system-ui, sans-serif;
+    text-align: left;
+    box-shadow: 0 16px 32px -12px rgba(0, 0, 0, 0.35);
+  }

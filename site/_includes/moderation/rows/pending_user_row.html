@@ -14,46 +14,49 @@
   <div class="row-body">
     <p>Requested on __REQUESTED_AT__.</p>
     __REQUEST_REASON__
-    <div class="row-actions">
-      <form
-        method="post"
-        action="/moderation/users/approve"
-        class="inline-action"
-        __APPROVE_HIDDEN__
-      >
-        <input
-          type="hidden"
-          name="user_id"
-          value="__USER_ID__"
-        >
-        <button type="submit" class="btn-mini">
-          Approve
-        </button>
-      </form>
-      <form
-        method="post"
-        action="/moderation/users/delete"
-        class="inline-action"
-        __REJECT_HIDDEN__
-        onsubmit="return confirm('Reject and delete __USER_NAME__?');"
-      >
-        <input
-          type="hidden"
-          name="user_id"
-          value="__USER_ID__"
-        >
-        <button type="submit" class="btn-mini danger">
-          Reject
-        </button>
-      </form>
-      <span
-        class="muted"
-        __APPROVED_LABEL_HIDDEN__
-      >
-        approved — awaiting email
-      </span>
+    
+<div class="row-actions">
+  <form
+    method="post"
+    action="/moderation/users/approve"
+    class="inline-action"
+    __APPROVE_HIDDEN__>
+    <input type="hidden" name="user_id" value="__USER_ID__">
+    <button type="submit" class="btn-mini">
+      Approve
+    </button>
+  </form>
 
-    </div>
+  <form
+    method="post"
+    action="/moderation/users/delete"
+    class="inline-action"
+    __REJECT_HIDDEN__
+    onsubmit="return confirm('Reject and delete __USER_NAME__?');"
+  >
+    <input type="hidden" name="user_id" value="__USER_ID__">
+    <button type="submit" class="btn-mini danger">
+      Reject
+    </button>
+  </form>
+
+  <form
+    method="post"
+    action="/moderation/users/resend-confirmation"
+    class="inline-action"
+    __RESEND_HIDDEN__
+  >
+    <input type="hidden" name="user_id" value="__USER_ID__">
+    <button type="submit" class="btn-mini">
+      Resend Confirmation Email
+    </button>
+  </form>
+
+  <span class="muted" __APPROVED_LABEL_HIDDEN__>
+    approved — awaiting email
+  </span>
+</div>  
+
   </div>
 </details>
 <style>
