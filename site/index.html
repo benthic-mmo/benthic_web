@@ -2,14 +2,118 @@
 layout: default
 title: Main
 ---
-<div class="bubble ubble--max">
-<div class="bubble surface-elevated wavy">
-  <h1>
-  {{ site.data.welcome_page.welcome }}
-  </h1>
-  {{ site.data.welcome_page.tagline }}
-</div>
-</div>
+
+<main class="home-page">
+  <section class="bubble surface-elevated wavy hero">
+    <h1>{{ site.data.welcome_page.welcome }}</h1>
+    <div class = "bubble">
+    <p>{{ site.data.welcome_page.tagline }}</p>
+      </div>
+
+  <section class="home-content">
+    <div class="bubble surface-base content-card">
+      <h2>1. Sign Up </h2>
+      <p>
+          Sign up for an account to access the virtual world! 
+
+      </p>
+      <a href="/signup" class="home-button">Sign Up</a>
+    </div>
+
+    <div class="bubble surface-base content-card">
+      <h2>2. Download a viewer</h2>
+      <p>
+        Download an opensimulator viewer
+      </p>
+      <a href="https://www.firestormviewer.org/os-operating-system/" class="home-button">Download</a>
+    </div>
+
+    <div class="bubble surface-base content-card">
+      <h2>3. Log in!</h2>
+      <p>
+        Use your newly made credentials to log into the grid!
+      </p>
+    </div>
+  </section>
+
+  </section>
+</main>
+
 <style>
-  {% include styles/layout.css %}
+.home-page {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+}
+
+.hero {
+  padding: 4rem 2rem;
+  text-align: center;
+}
+
+.hero h1 {
+  margin: 0 0 1rem;
+  font-size: clamp(2rem, 5vw, 3.5rem);
+}
+
+.hero p {
+  max-width: 650px;
+  margin: 0 auto;
+  font-size: 1.15rem;
+  line-height: 1.7;
+}
+
+.home-content {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+
+.content-card {
+  padding: 2rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.content-card h2 {
+  margin-top: 0;
+}
+
+.content-card p {
+  line-height: 1.7;
+  flex-grow: 1;
+}
+
+.home-button,
+.home-button:link,
+.home-button:visited,
+.home-button:hover,
+.home-button:active,
+.home-button:focus {
+  display: inline-block;
+  align-self: center;
+  padding: 0.75rem 1.5rem;
+  border-radius: 10px;
+  background-color: {{ site.data.settings.colors.tertiary }};
+  color: {{ site.data.settings.colors.base }} !important;
+  text-decoration: none;
+  font-weight: 600;
+  transition: opacity 0.2s ease;
+}.home-button:hover {
+  opacity: 0.8;
+}
+
+@media (max-width: 768px) {
+  .home-content {
+    grid-template-columns: 1fr;
+  }
+
+  .hero {
+    padding: 3rem 1.5rem;
+  }
+}
 </style>

@@ -12,16 +12,22 @@ const REPORT_CRATE: &str = "crates/benthic_reports";
 const ROBUST_INI: &str = "Robust.ini";
 
 pub fn plugin_manager(plugins: Plugins, opensim_path: PathBuf) -> Result<()> {
-    let db_path = plugins.reports.db_path.to_string_lossy();
-
     if plugins.bans.enabled {
-        install_bans(&opensim_path, &plugins.plugins_repo, &db_path)
-            .context("Failed to install Benthic bans plugin")?;
+        install_bans(
+            &opensim_path,
+            &plugins.plugins_repo,
+            &plugins.bans.db_path.to_string_lossy(),
+        )
+        .context("Failed to install Benthic bans plugin")?;
     }
 
     if plugins.reports.enabled {
-        install_report(&opensim_path, &plugins.plugins_repo, &db_path)
-            .context("Failed to install Benthic reports plugin")?;
+        install_report(
+            &opensim_path,
+            &plugins.plugins_repo,
+            &plugins.reports.db_path.to_string_lossy(),
+        )
+        .context("Failed to install Benthic reports plugin")?;
     }
 
     Ok(())
