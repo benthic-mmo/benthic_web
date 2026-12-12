@@ -31,9 +31,11 @@ const DATABASE_USER: &str = "opensim";
 const DATABASE_START_TIMEOUT: Duration = Duration::from_secs(30);
 const DATABASE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
-const MARIADB_INSTALL: &str = "/home/linuxbrew/.linuxbrew/opt/mariadb/bin/mariadb";
-
-pub fn initialize_ini(opensim_path: &Path, grid_url: &str) -> Result<()> {
+pub fn initialize_ini(
+    opensim_path: &Path,
+    grid_url: &str,
+    external_db: &Option<SimDatabase>,
+) -> Result<Option<String>> {
     if !opensim_path.is_dir() {
         bail!(
             "OpenSim directory does not exist: {}",
@@ -51,14 +53,19 @@ pub fn initialize_ini(opensim_path: &Path, grid_url: &str) -> Result<()> {
         &opensim_path.join("OpenSim.ini.example"),
     )?;
 
-    let password = generate_password();
+    let console_password = generate_password();
     let gatekeeper = format!("\"{}\"", grid_url.replace(":8003", ":8002"));
 
     for (filename, port) in [(ROBUST_INI, "8004"), (OPENSIM_INI, "8005")] {
         let ini = opensim_path.join(filename);
 
         update_ini_setting(&ini, "Network", "ConsoleUser", "\"benthic\"")?;
-        update_ini_setting(&ini, "Network", "ConsolePass", &format!("\"{password}\""))?;
+        update_ini_setting(
+            &ini,
+            "Network",
+            "ConsolePass",
+            &format!("\"{console_password}\""),
+        )?;
         update_ini_setting(&ini, "Network", "ConsolePort", port)?;
         update_ini_setting(&ini, "Startup", "console", "rest")?;
     }
@@ -69,9 +76,57 @@ pub fn initialize_ini(opensim_path: &Path, grid_url: &str) -> Result<()> {
 
     update_ini_setting(&robust_ini, "Hypergrid", "HomeURI", &gatekeeper)?;
 
+    let managed_password = configure_database_ini(opensim_path, external_db)?;
+
     set_robust_log_level(opensim_path, "DEBUG")?;
 
-    Ok(())
+    Ok(managed_password)
+}
+
+fn configure_database_ini(
+    opensim_path: &Path,
+    external_db: &Option<SimDatabase>,
+) -> Result<Option<String>> {
+    let managed_password = if external_db.is_none() {
+        Some(generate_password())
+    } else {
+        None
+    };
+
+    let connection_string = match (external_db, managed_password.as_deref()) {
+        (Some(db), None) => format!(
+            "\"Data Source={};Port={};Database={DATABASE_NAME};User ID={};Password={};Old Guids=true;SslMode=None;\"",
+            db.url, db.port, db.username, db.password,
+        ),
+
+        (None, Some(password)) => format!(
+            "\"Data Source={DATABASE_HOST};Port={DATABASE_PORT};Database={DATABASE_NAME};User ID={DATABASE_USER};Password={password};Old Guids=true;SslMode=None;\"",
+        ),
+
+        _ => bail!("Invalid database configuration"),
+    };
+
+    for filename in [ROBUST_INI, OPENSIM_INI] {
+        let ini = opensim_path.join(filename);
+
+        update_ini(&ini, |lines| {
+            upsert_ini_key(
+                lines,
+                "DatabaseService",
+                "StorageProvider",
+                "\"OpenSim.Data.MySQL.dll\"",
+            );
+
+            upsert_ini_key(
+                lines,
+                "DatabaseService",
+                "ConnectionString",
+                &connection_string,
+            );
+        })?;
+    }
+
+    Ok(managed_password)
 }
 
 fn generate_password() -> String {
@@ -280,50 +335,15 @@ fn replace_root_level(contents: &str, level: &str) -> String {
     result
 }
 
-enum DatabaseSource<'a> {
+pub enum DatabaseSource<'a> {
     Managed(&'a ManagedDatabase),
     External(&'a SimDatabase),
-}
-
-fn configure_database_ini(opensim_path: &Path, source: DatabaseSource<'_>) -> Result<()> {
-    let connection_string = match source {
-        DatabaseSource::Managed(db) => format!(
-            "\"Data Source={DATABASE_HOST};Port={DATABASE_PORT};Database={DATABASE_NAME};User ID={};Password={};Old Guids=true;SslMode=None;\"",
-            db.username, db.password,
-        ),
-
-        DatabaseSource::External(db) => format!(
-            "\"Data Source={};Port={};Database={DATABASE_NAME};User ID={};Password={};Old Guids=true;SslMode=None;\"",
-            db.url, db.port, db.username, db.password,
-        ),
-    };
-
-    for filename in [ROBUST_INI, OPENSIM_INI] {
-        let ini = opensim_path.join(filename);
-
-        update_ini(&ini, |lines| {
-            upsert_ini_key(
-                lines,
-                "DatabaseService",
-                "StorageProvider",
-                "\"OpenSim.Data.MySQL.dll\"",
-            );
-
-            upsert_ini_key(
-                lines,
-                "DatabaseService",
-                "ConnectionString",
-                &connection_string,
-            );
-        })?;
-    }
-
-    Ok(())
 }
 
 pub fn initialize_opensim(
     opensim_paths: &OpensimPaths,
     external_db: Option<&SimDatabase>,
+    db_password: &str,
 ) -> Result<OpenSimProcesses> {
     let bin_path = &opensim_paths.bin_path;
 
@@ -339,20 +359,12 @@ pub fn initialize_opensim(
                 .as_deref()
                 .context("Managed database path is not configured")?;
 
-            let db = initialize_database(database_path)?;
+            let db = initialize_database(database_path, db_password)?;
             log::info!("MariaDB socket: {}", db.socket.display());
             log::info!("MariaDB PID: {}", db.child.id());
             Some(db)
         }
     };
-
-    let source = match (&managed_database, external_db) {
-        (Some(db), None) => DatabaseSource::Managed(db),
-        (None, Some(db)) => DatabaseSource::External(db),
-        _ => bail!("Invalid database configuration"),
-    };
-
-    configure_database_ini(bin_path, source)?;
 
     let log_dir = bin_path.join("logs");
     fs::create_dir_all(&log_dir).context("Failed to create OpenSim log directory")?;
@@ -418,6 +430,17 @@ pub struct ManagedDatabase {
     password: String,
 }
 
+impl ManagedDatabase {
+    pub fn as_sim_database(&self) -> SimDatabase {
+        SimDatabase {
+            url: DATABASE_HOST.to_string(),
+            port: DATABASE_PORT,
+            username: self.username.clone(),
+            password: self.password.clone(),
+        }
+    }
+}
+
 impl Drop for ManagedDatabase {
     fn drop(&mut self) {
         let running = match self.child.try_wait() {
@@ -458,7 +481,7 @@ fn find_program(names: &[&str]) -> Result<PathBuf> {
         names.join(", ")
     )
 }
-pub fn initialize_database(database_path: &Path) -> Result<ManagedDatabase> {
+pub fn initialize_database(database_path: &Path, password: &str) -> Result<ManagedDatabase> {
     let data_dir = database_path.join("data");
     let run_dir = database_path.join("run");
     let log_dir = database_path.join("logs");
@@ -473,8 +496,6 @@ pub fn initialize_database(database_path: &Path) -> Result<ManagedDatabase> {
     let error_log = log_dir.join("mariadb.log");
 
     initialize_mariadb_data(&data_dir)?;
-
-    let password = generate_password();
 
     // Find the actual MariaDB server, not the mariadb client.
     let server = find_program(&["mariadbd", "mysqld"])?;
@@ -500,7 +521,7 @@ pub fn initialize_database(database_path: &Path) -> Result<ManagedDatabase> {
         child,
         socket,
         username: DATABASE_USER.to_string(),
-        password,
+        password: password.to_string(),
     };
 
     wait_for_database(&mut database)?;
