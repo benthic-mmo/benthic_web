@@ -31,6 +31,8 @@ const DATABASE_USER: &str = "opensim";
 const DATABASE_START_TIMEOUT: Duration = Duration::from_secs(30);
 const DATABASE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
+const MARIADB_INSTALL: &str = "/home/linuxbrew/.linuxbrew/opt/mariadb/bin/mariadb";
+
 pub fn initialize_ini(opensim_path: &Path, grid_url: &str) -> Result<()> {
     if !opensim_path.is_dir() {
         bail!(
@@ -438,7 +440,24 @@ impl Drop for ManagedDatabase {
         let _ = self.child.wait();
     }
 }
+fn find_program(names: &[&str]) -> Result<PathBuf> {
+    let paths = std::env::var_os("PATH").context("PATH environment variable is not set")?;
 
+    for directory in std::env::split_paths(&paths) {
+        for name in names {
+            let candidate = directory.join(name);
+
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    bail!(
+        "Could not find any of the required executables: {}",
+        names.join(", ")
+    )
+}
 pub fn initialize_database(database_path: &Path) -> Result<ManagedDatabase> {
     let data_dir = database_path.join("data");
     let run_dir = database_path.join("run");
@@ -457,7 +476,13 @@ pub fn initialize_database(database_path: &Path) -> Result<ManagedDatabase> {
 
     let password = generate_password();
 
-    let child = Command::new("mariadbd")
+    // Find the actual MariaDB server, not the mariadb client.
+    let server = find_program(&["mariadbd", "mysqld"])?;
+
+    log::info!("Starting MariaDB server: {}", server.display());
+
+    let child = Command::new(&server)
+        .arg("--no-defaults")
         .arg(format!("--datadir={}", data_dir.display()))
         .arg(format!("--socket={}", socket.display()))
         .arg(format!("--pid-file={}", pid_file.display()))
@@ -469,7 +494,7 @@ pub fn initialize_database(database_path: &Path) -> Result<ManagedDatabase> {
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()
-        .context("Failed to start MariaDB")?;
+        .with_context(|| format!("Failed to start MariaDB server: {}", server.display()))?;
 
     let mut database = ManagedDatabase {
         child,
@@ -489,13 +514,20 @@ fn initialize_mariadb_data(data_dir: &Path) -> Result<()> {
         return Ok(());
     }
 
-    let output = Command::new("/usr/bin/mariadb-install-db")
+    let installer = find_program(&["mariadb-install-db", "mysql_install_db"])?;
+
+    let output = Command::new(&installer)
         .arg("--no-defaults")
         .arg(format!("--datadir={}", data_dir.display()))
         .arg("--auth-root-authentication-method=normal")
         .arg("--skip-test-db")
         .output()
-        .context("Could not execute /usr/bin/mariadb-install-db. Is mariadb-server installed?")?;
+        .with_context(|| {
+            format!(
+                "Failed to execute MariaDB installer: {}",
+                installer.display()
+            )
+        })?;
 
     if !output.status.success() {
         bail!(
@@ -515,8 +547,8 @@ fn wait_for_database(database: &mut ManagedDatabase) -> Result<()> {
         if database.child.try_wait()?.is_some() {
             bail!("MariaDB exited during startup");
         }
-
-        let ready = Command::new("mariadb-admin")
+        let admin = find_program(&["mariadb-admin", "mysqladmin"])?;
+        let ready = Command::new(admin)
             .arg(format!("--socket={}", database.socket.display()))
             .arg("--user=root")
             .arg("ping")
@@ -538,6 +570,8 @@ fn wait_for_database(database: &mut ManagedDatabase) -> Result<()> {
 }
 
 fn configure_database(database: &ManagedDatabase) -> Result<()> {
+    let client = find_program(&["mariadb", "mysql"])?;
+
     let sql = format!(
         "
         CREATE DATABASE IF NOT EXISTS {DATABASE_NAME};
@@ -556,7 +590,7 @@ fn configure_database(database: &ManagedDatabase) -> Result<()> {
         password = database.password,
     );
 
-    let status = Command::new("mariadb")
+    let status = Command::new(client)
         .arg(format!("--socket={}", database.socket.display()))
         .arg("--user=root")
         .arg("-e")

@@ -67,6 +67,8 @@ email:
   from_name: "My Grid"
   # Noreply address the emails will be from 
   from_address: "noreply@my.grid"
+  # Address that users should use to contact you 
+  reply_to: "noreply@my.grid"
   # Subject for all emails sent by server 
   subject_prefix: "[My Grid]"
   # SMTP configuration for linking mail service to the project. 
