@@ -335,15 +335,10 @@ fn replace_root_level(contents: &str, level: &str) -> String {
     result
 }
 
-pub enum DatabaseSource<'a> {
-    Managed(&'a ManagedDatabase),
-    External(&'a SimDatabase),
-}
-
 pub fn initialize_opensim(
     opensim_paths: &OpensimPaths,
     external_db: Option<&SimDatabase>,
-    db_password: &str,
+    db_password: Option<&String>,
 ) -> Result<OpenSimProcesses> {
     let bin_path = &opensim_paths.bin_path;
 
@@ -351,15 +346,18 @@ pub fn initialize_opensim(
         bail!("OpenSim directory does not exist: {}", bin_path.display());
     }
 
-    let managed_database = match external_db {
-        Some(_) => None,
-        None => {
+    let managed_database = match (external_db, db_password) {
+        // external DB, or already-configured DB. don't spawn a db
+        (Some(_), _) | (None, None) => None,
+
+        // no external DB and we have a generated password: spawn MariaDB
+        (None, Some(password)) => {
             let database_path = opensim_paths
                 .database_path
                 .as_deref()
                 .context("Managed database path is not configured")?;
 
-            let db = initialize_database(database_path, db_password)?;
+            let db = initialize_database(database_path, password)?;
             log::info!("MariaDB socket: {}", db.socket.display());
             log::info!("MariaDB PID: {}", db.child.id());
             Some(db)
