@@ -16,7 +16,11 @@ pub async fn opensim_create_account(
     email: &str,
     user_id: i64,
 ) -> Result<(), Box<dyn Error>> {
-    let robust_url = format!("{}/accounts", config.grid_url);
+    let robust_url = format!(
+        "{}:{}/accounts",
+        config.grid.grid_url.trim_end_matches('/'),
+        config.grid.grid_port
+    );
     let principal_id = Uuid::new_v4().to_string();
 
     let params = [
@@ -81,7 +85,11 @@ pub async fn opensim_set_password(
     principal_id: &str,
     new_password: &str,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    let robust_auth_url = format!("{}/auth/plain", config.grid_url.trim_end_matches('/'));
+    let robust_auth_url = format!(
+        "{}:{}/auth/plain",
+        config.grid.grid_url.trim_end_matches('/'),
+        config.grid.internal_port
+    );
 
     let params = [
         ("METHOD", "setpassword"),
@@ -123,7 +131,11 @@ async fn opensim_update_account_field(
         return Ok(());
     };
 
-    let robust_url = format!("{}/accounts", config.grid_url.trim_end_matches('/'));
+    let robust_url = format!(
+        "{}:{}/accounts",
+        config.grid.grid_url.trim_end_matches('/'),
+        config.grid.grid_port
+    );
 
     let mut params = vec![
         ("METHOD", "setaccount"),

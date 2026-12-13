@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{OpensimPaths, SimDatabase};
+use crate::{GridConfig, OpensimPaths, SimDatabase};
 
 /// currently unused.
 /// these can be used to kill the managed processes.
@@ -20,6 +20,8 @@ pub struct OpenSimProcesses {
 
 const ROBUST_INI: &str = "Robust.ini";
 const OPENSIM_INI: &str = "OpenSim.ini";
+const GRID_COMMON_INI: &str = "config-include/GridCommon.ini";
+const REGIONS_INI: &str = "Regions/Regions.ini";
 
 /// This generates a local db.
 /// ignores the config you have in your cfg unless set.
@@ -33,8 +35,10 @@ const DATABASE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 pub fn initialize_ini(
     opensim_path: &Path,
-    grid_url: &str,
+    grid: &GridConfig,
+    base_url: &str,
     external_db: &Option<SimDatabase>,
+    grid_name: &str,
 ) -> Result<Option<String>> {
     if !opensim_path.is_dir() {
         bail!(
@@ -47,19 +51,52 @@ pub fn initialize_ini(
         &opensim_path.join(ROBUST_INI),
         &opensim_path.join("Robust.HG.ini.example"),
     )?;
-
+    ensure_ini(
+        &opensim_path.join(REGIONS_INI),
+        &opensim_path.join("Regions/Regions.ini.example"),
+    )?;
     ensure_ini(
         &opensim_path.join(OPENSIM_INI),
         &opensim_path.join("OpenSim.ini.example"),
     )?;
 
+    ensure_ini(
+        &opensim_path.join(GRID_COMMON_INI),
+        &opensim_path.join("config-include/GridCommon.ini.example"),
+    )?;
+
+    let public_host = extract_host(base_url)?;
+
+    let gatekeeper = format!("\"http://{public_host}:{}/\"", grid.grid_port);
+
+    let internal_url = format!(
+        "{}:{}",
+        grid.grid_url.trim_end_matches('/'),
+        grid.internal_port
+    );
+
     let console_password = generate_password();
-    let gatekeeper = format!("\"{}\"", grid_url.replace(":8003", ":8002"));
+
+    let regions_ini = opensim_path.join(REGIONS_INI);
+    update_ini_setting(
+        &regions_ini,
+        //TODO: we this works only when the region is default. fix this immediately.
+        "default",
+        "ExternalHostName",
+        &format!("\"{public_host}\""),
+    )?;
+    update_ini_setting(
+        &regions_ini,
+        "default",
+        "InternalPort",
+        &grid.udp_port.to_string(),
+    )?;
 
     for (filename, port) in [(ROBUST_INI, "8004"), (OPENSIM_INI, "8005")] {
         let ini = opensim_path.join(filename);
 
         update_ini_setting(&ini, "Network", "ConsoleUser", "\"benthic\"")?;
+
         update_ini_setting(
             &ini,
             "Network",
@@ -73,14 +110,139 @@ pub fn initialize_ini(
     let robust_ini = opensim_path.join(ROBUST_INI);
 
     update_ini_setting(&robust_ini, "Hypergrid", "GatekeeperURI", &gatekeeper)?;
-
     update_ini_setting(&robust_ini, "Hypergrid", "HomeURI", &gatekeeper)?;
+
+    update_ini_setting(
+        &robust_ini,
+        "AuthenticationService",
+        "AllowSetPassword",
+        "true",
+    )?;
+
+    update_ini_setting(&robust_ini, "UserAccountService", "AllowCreateUser", "true")?;
+
+    update_ini_setting(&robust_ini, "UserAccountService", "AllowSetAccount", "true")?;
+
+    update_ini_setting(
+        &robust_ini,
+        "GridService",
+        "Region_default",
+        "\"DefaultRegion\"",
+    )?;
+
+    let opensim_ini = opensim_path.join(OPENSIM_INI);
+
+    update_ini_setting(
+        &opensim_ini,
+        "Architecture",
+        "Include-Architecture",
+        "\"config-include/GridHypergrid.ini\"",
+    )?;
+    update_ini_setting(
+        &opensim_ini,
+        "Network",
+        "http_listener_port",
+        &grid.http_port.to_string(),
+    )?;
+    // Advertise the public hostname for the simulator.
+    update_ini_setting(
+        &opensim_ini,
+        "Network",
+        "ExternalHostName",
+        &format!("\"{public_host}\""),
+    )?;
+
+    configure_grid_common_ini(opensim_path, &internal_url)?;
+
+    configure_grid_info(&robust_ini, base_url, &gatekeeper, grid_name, grid)?;
 
     let managed_password = configure_database_ini(opensim_path, external_db)?;
 
     set_robust_log_level(opensim_path, "DEBUG")?;
 
     Ok(managed_password)
+}
+
+fn configure_grid_common_ini(opensim_path: &Path, grid_url: &str) -> Result<()> {
+    let ini = opensim_path.join(GRID_COMMON_INI);
+    let internal_url = format!("\"{}\"", grid_url.trim_end_matches('/'));
+
+    for (section, key) in [
+        ("AssetService", "AssetServerURI"),
+        ("InventoryService", "InventoryServerURI"),
+        ("GridService", "GridServerURI"),
+        ("EstateService", "EstateServerURI"),
+        ("AvatarService", "AvatarServerURI"),
+        ("AgentPreferencesService", "AgentPreferencesServerURI"),
+        ("PresenceService", "PresenceServerURI"),
+        ("UserAccountService", "UserAccountServerURI"),
+        ("GridUserService", "GridUserServerURI"),
+        ("AuthenticationService", "AuthenticationServerURI"),
+        ("FriendsService", "FriendsServerURI"),
+        ("MapImageService", "MapImageServerURI"),
+        ("MuteListService", "MuteListServerURI"),
+    ] {
+        update_ini_setting(&ini, section, key, &internal_url)?;
+    }
+
+    Ok(())
+}
+fn configure_grid_info(
+    robust_ini: &Path,
+    base_url: &str,
+    gatekeeper: &str,
+    grid_name: &str,
+    grid: &GridConfig,
+) -> Result<()> {
+    let base = base_url.trim_end_matches('/');
+    let login = format!("\"{base}:{}/\"", grid.grid_port);
+    let url = |path: &str| format!("\"{base}/{path}\"");
+
+    for (key, value) in [
+        ("login", login.as_str()),
+        ("gridname", &format!("\"{grid_name}\"")),
+        ("gridnick", &format!("\"{grid_name}\"")),
+        ("welcome", &url("")),
+        ("register", &url("signup")),
+        ("help", &url("help")),
+        ("about", &url("about")),
+        ("password", &url("account/password")),
+        ("economy", &url("economy")),
+        ("gatekeeper", gatekeeper),
+        ("uas", gatekeeper),
+    ] {
+        update_ini_setting(robust_ini, "GridInfoService", key, value)?;
+    }
+
+    Ok(())
+}
+
+fn extract_host(url: &str) -> Result<String> {
+    let authority = url
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .rsplit('@')
+        .next()
+        .unwrap_or("");
+
+    let host = if authority.starts_with('[') {
+        authority
+            .split_once(']')
+            .map(|(host, _)| format!("{host}]"))
+            .unwrap_or_default()
+    } else {
+        authority.split(':').next().unwrap_or("").to_string()
+    };
+
+    if host.is_empty() {
+        bail!("Invalid grid URL: {url}");
+    }
+
+    Ok(host)
 }
 
 fn configure_database_ini(

@@ -7,7 +7,13 @@ admin_email: email@mygrid.com
 base_url: "http://127.0.0.1:8080"
 
 #URL of the grid to administrate
-grid_url: "http://127.0.0.1:8002"
+grid: 
+  grid_url: "http://127.0.0.1"
+  grid_port: 8002
+  internal_port: 8003
+  http_port: 9000
+  udp_port: 9000
+
 
 # The sql database of the running grid.
 # This allows for using a remote db when running in manage_sim mode, and allows for exporting existing users into the web system.

@@ -135,7 +135,7 @@ pub struct SiteConfig {
     pub admin_email: String,
 
     pub base_url: String,
-    pub grid_url: String,
+    pub grid: GridConfig,
 
     pub signups_allowed: SignupStatus,
 
@@ -211,6 +211,15 @@ impl SiteConfig {
 
         Ok(())
     }
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct GridConfig {
+    pub grid_url: String,
+    pub grid_port: i64,
+    pub internal_port: i64,
+    pub http_port: i64,
+    pub udp_port: i64,
 }
 
 /// SMTP config from config.yaml
@@ -481,7 +490,13 @@ async fn main() -> std::io::Result<()> {
     let db_password = if cfg.enable_ini_editing
         && let Some(opensim) = &cfg.opensim
     {
-        match initialize_ini(&opensim.bin_path, &cfg.grid_url, &cfg.db) {
+        match initialize_ini(
+            &opensim.bin_path,
+            &cfg.grid,
+            &cfg.base_url,
+            &cfg.db,
+            &cfg.grid_name,
+        ) {
             Ok(password) => password,
             Err(e) => {
                 log::error!("Failed to set up opensim INI files: {e}");
@@ -531,7 +546,7 @@ async fn main() -> std::io::Result<()> {
         .expect("failed to build HTTP client");
 
     // check if the robust instance from the config is accessible
-    let grid_url = cfg.grid_url.clone();
+    let grid_url = format!("{}:{}", cfg.grid.grid_url, cfg.grid.grid_port);
     let initially_available = check_grid_reachable(&http_client, &grid_url).await.is_ok();
     let grid_status = GridStatus::new(initially_available);
     if initially_available {
