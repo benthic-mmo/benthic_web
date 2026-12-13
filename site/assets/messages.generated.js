@@ -36,6 +36,8 @@ export const MESSAGES = {
   "invalid_grid_url": "The grid address must be a valid HTTP or HTTPS URL.",
   "email_ban_failed": "Failed to create email ban",
   "email_banned": "The email you attempted to sign up with is banned.",
+  "no_account": "Password reset failed. No account with this email.",
+  "reset_failed": "Password reset failed. Unable to generate token.",
 };
 
 export const INFOS = {

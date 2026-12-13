@@ -32,6 +32,20 @@ pub enum UpsertOutcome {
     UsernameTaken,
 }
 
+pub async fn find_by_email(pool: &SqlitePool, email: &str) -> Result<Option<UserRow>, sqlx::Error> {
+    sqlx::query_as::<_, UserRow>(
+        r#"
+        SELECT id, first_name, last_name, email, password_hash, verified, role, enabled
+        FROM users
+        WHERE email = ? COLLATE NOCASE
+        LIMIT 1
+        "#,
+    )
+    .bind(email)
+    .fetch_optional(pool)
+    .await
+}
+
 pub async fn find_by_username(
     pool: &SqlitePool,
     first_name: &str,

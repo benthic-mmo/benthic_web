@@ -16,10 +16,10 @@ use crate::{
     grid::accounts::opensim_create_account,
     notices::{
         AppError::{
-            DbError, FailedToCreateSimAccount, InvalidOrExpiredToken, PasswordTooShort,
-            PasswordsDontMatch, ServerError, SessionError,
+            DbError, FailedToCreateSimAccount, InvalidOrExpiredToken, NoAccount,
+            PasswordResetFailed, PasswordTooShort, PasswordsDontMatch, ServerError, SessionError,
         },
-        AppInfo::PasswordUpdated,
+        AppInfo::{PasswordUpdated, ResetLinkSet},
         redirect_with_error, redirect_with_info,
     },
     routes::{
@@ -28,13 +28,14 @@ use crate::{
         password::password_db::{
             set_verification_token, set_verification_token_any, verify_user_and_set_password,
         },
-        routes_db::UserRow,
+        routes_db::{UserRow, find_by_email},
     },
 };
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.route("/confirm", web::get().to(confirm))
-        .route("/set_password", web::post().to(set_password));
+        .route("/set_password", web::post().to(set_password))
+        .route("/reset_password", web::post().to(reset_password));
 }
 
 #[derive(Debug, Error)]
@@ -223,4 +224,50 @@ pub(crate) async fn confirm(
     HttpResponse::SeeOther()
         .insert_header(("Location", destination.path().into_owned()))
         .finish()
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ResetPasswordForm {
+    pub email: String,
+}
+pub(crate) async fn reset_password(
+    cfg: web::Data<SiteConfig>,
+    form: web::Form<ResetPasswordForm>,
+    pool: web::Data<SqlitePool>,
+    token_key: web::Data<String>,
+) -> HttpResponse {
+    let email = form.email.trim();
+
+    let target = match find_by_email(pool.get_ref(), email).await {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            log::info!("reset_password: no account for email {email}");
+            return redirect_with_error(RedirectTarget::ForgotPassword, NoAccount);
+        }
+        Err(e) => {
+            log::error!("reset_password: find_by_email failed for {email}: {e}");
+            return redirect_with_error(RedirectTarget::ForgotPassword, DbError);
+        }
+    };
+
+    match issue_and_send_token(
+        &cfg,
+        pool.get_ref(),
+        &target,
+        token_key.get_ref(),
+        "/confirm",
+        true,
+        ChallengeEmailType::PasswordReset,
+    )
+    .await
+    {
+        Ok(()) => redirect_with_info(RedirectTarget::ForgotPassword, ResetLinkSet),
+        Err(e) => {
+            log::error!(
+                "reset_password: issue_and_send_token failed for user {}: {e}",
+                target.id
+            );
+            redirect_with_error(RedirectTarget::ForgotPassword, PasswordResetFailed)
+        }
+    }
 }

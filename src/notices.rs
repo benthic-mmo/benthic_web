@@ -58,6 +58,8 @@ macro_rules! error_table {
 
             (FailedToCreateEmailban,     "email_ban_failed",             "Failed to create email ban"),
             (EmailBanned,                "email_banned",                 "The email you attempted to sign up with is banned."),
+            (NoAccount,                  "no_account",                   "Password reset failed. No account with this email."),
+            (PasswordResetFailed,        "reset_failed",                 "Password reset failed. Unable to generate token."),
         }
     };
 }
