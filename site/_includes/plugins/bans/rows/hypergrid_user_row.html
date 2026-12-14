@@ -19,33 +19,36 @@
     <p><strong>Last Visit:</strong> __LAST_ACCESS__</p>
     <p><strong>Total Visits:</strong> __VISIT_COUNT__</p>
 
-    <div class="moderation-actions">
+    <div class="row-actions row-actions-danger">
       <form action="/plugins/bans/create" method="POST"
+            class="inline-action"
             onsubmit="return confirm('Ban this user?');">
         <input type="hidden" name="ban_type" value="user">
         <input type="hidden" name="ban_value" value="__USER_ID__">
         <input type="hidden" name="reason" value="Hypergrid moderation">
-        <button type="submit" class="button-danger">
+        <button type="submit" class="btn-mini danger">
           Ban User
         </button>
       </form>
 
       <form action="/plugins/bans/create" method="POST"
+            class="inline-action"
             onsubmit="return confirm('Ban this IP address?');">
         <input type="hidden" name="ban_type" value="ip">
         <input type="hidden" name="ban_value" value="__IP_ADDRESS__">
         <input type="hidden" name="reason" value="Hypergrid moderation">
-        <button type="submit" class="button-danger">
+        <button type="submit" class="btn-mini danger">
           Ban IP
         </button>
       </form>
 
       <form action="/plugins/bans/create" method="POST"
+            class="inline-action"
             onsubmit="return confirm('Ban this hardware ID?');">
         <input type="hidden" name="ban_type" value="id0">
         <input type="hidden" name="ban_value" value="__ID0__">
         <input type="hidden" name="reason" value="Hypergrid moderation">
-        <button type="submit" class="button-danger">
+        <button type="submit" class="btn-mini danger">
           Ban Hardware
         </button>
       </form>

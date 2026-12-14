@@ -1,6 +1,5 @@
 use crate::main_templates::esc;
 use crate::{main_templates::render_pager, plugins::reports::reports_db::AbuseReportRow};
-use std::fmt::Display;
 
 const JEKYLL_PLUGINS_REPORTS: &str = "plugins/reports/index.html";
 const PATH_REPORTS: &str = "/plugins/reports";
@@ -9,8 +8,6 @@ const REPORT_ROW_TPL: &str =
     include_str!("../../../site/_includes/plugins/reports/rows/report_row.html");
 const BAN_USER_ACTION_TPL: &str =
     include_str!("../../../site/_includes/plugins/reports/actions/ban_user.html");
-const BAN_INSTANCE_ACTION_TPL: &str =
-    include_str!("../../../site/_includes/plugins/reports/actions/ban_instance.html");
 
 /// Render the full reports page from the shell template and row data.
 pub(crate) fn render_reports_page(
@@ -42,14 +39,8 @@ pub(crate) fn render_report(report: &AbuseReportRow) -> String {
     let report_grid = [
         report_field("Reporter ID:", &report.reporter_id),
         optional_report_field("Reported User ID:", report.abuser_id.as_deref()),
-        report_field("Report Type:", &report.report_type.to_string()),
         report_field("Category:", &report.category.to_string()),
         report_field("Region:", &report.region_name),
-        optional_report_field("Object ID:", report.object_id.as_deref()),
-        optional_report_value("Position X:", report.position_x),
-        optional_report_value("Position Y:", report.position_y),
-        optional_report_value("Position Z:", report.position_z),
-        optional_report_field("Screenshot ID:", report.screenshot_id.as_deref()),
         report_field("Created:", &report.created_at),
         optional_report_field("Reviewed By:", report.reviewed_by.as_deref()),
         optional_report_field("Reviewed At:", report.reviewed_at.as_deref()),
@@ -60,8 +51,6 @@ pub(crate) fn render_report(report: &AbuseReportRow) -> String {
     .join("\n");
 
     let status_class = report_status_class(&report.status);
-
-    let check_flags = report_field("Check Flags:", &report.check_flags.to_string());
 
     REPORT_ROW_TPL
         .replace("__REPORT_ID__", &report.id.to_string())
@@ -75,7 +64,6 @@ pub(crate) fn render_report(report: &AbuseReportRow) -> String {
         .replace("__STATUS__", &esc(&report.status))
         .replace("__STATUS_CLASS__", status_class)
         .replace("__REPORT_GRID__", &report_grid)
-        .replace("__CHECK_FLAGS__", &check_flags)
         .replace(
             "__SUMMARY_SECTION__",
             &report_section("Summary", report.summary.as_deref()),
@@ -85,10 +73,6 @@ pub(crate) fn render_report(report: &AbuseReportRow) -> String {
             &report_section("Details", report.details.as_deref()),
         )
         .replace("__BAN_USER_ACTION__", &render_ban_user_action(report))
-        .replace(
-            "__BAN_INSTANCE_ACTION__",
-            &render_ban_instance_action(report),
-        )
 }
 
 fn render_ban_user_action(report: &AbuseReportRow) -> String {
@@ -100,15 +84,6 @@ fn render_ban_user_action(report: &AbuseReportRow) -> String {
     }
 }
 
-fn render_ban_instance_action(report: &AbuseReportRow) -> String {
-    match report.object_id.as_deref() {
-        Some(object_id) => BAN_INSTANCE_ACTION_TPL
-            .replace("__REPORT_ID__", &report.id.to_string())
-            .replace("__OBJECT_ID__", &esc(object_id)),
-        None => String::new(),
-    }
-}
-
 fn report_field(label: &str, value: &str) -> String {
     format!("<p><strong>{}</strong> {}</p>", label, esc(value))
 }
@@ -116,13 +91,6 @@ fn report_field(label: &str, value: &str) -> String {
 fn optional_report_field(label: &str, value: Option<&str>) -> String {
     match value.filter(|v| !v.trim().is_empty()) {
         Some(value) => report_field(label, value),
-        None => String::new(),
-    }
-}
-
-fn optional_report_value<T: Display>(label: &str, value: Option<T>) -> String {
-    match value {
-        Some(value) => report_field(label, &value.to_string()),
         None => String::new(),
     }
 }

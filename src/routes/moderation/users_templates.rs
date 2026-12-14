@@ -10,6 +10,10 @@ const PENDING_ROW_TPL: &str =
     include_str!("../../../site/_includes/moderation/rows/pending_user_row.html");
 const PENDING_PANEL_TPL: &str =
     include_str!("../../../site/_includes/moderation/panels/pending_requests.html");
+const GRID_LINKED_TPL: &str =
+    include_str!("../../../site/_includes/moderation/rows/grid_linked.html");
+const GRID_UNLINKED_TPL: &str =
+    include_str!("../../../site/_includes/moderation/rows/grid_unlinked.html");
 
 const JEKYLL_MODERATION_USERS: &str = "moderation/users/index.html";
 
@@ -77,6 +81,24 @@ fn render_user_row(u: &AdminUserRow, viewer: &UserSession, now: i64) -> String {
         ""
     };
 
+    let (grid_badge, grid_panel): (&'static str, String) = if u.grid_linked {
+        let gfirst = u.grid_first_name.as_deref().unwrap_or("");
+        let glast = u.grid_last_name.as_deref().unwrap_or("");
+        let principal = u.grid_principal_id.as_deref().unwrap_or("(unknown)");
+
+        let badge = r#"<span class="badge badge-grid">grid</span>"#;
+
+        let panel = GRID_LINKED_TPL
+            .replace("__GRID_FIRST__", &esc(gfirst))
+            .replace("__GRID_LAST__", &esc(glast))
+            .replace("__GRID_PRINCIPAL__", &esc(principal));
+
+        (badge, panel)
+    } else {
+        let panel = GRID_UNLINKED_TPL.replace("__USER_ID__", &u.id.to_string());
+        ("", panel)
+    };
+
     let (enabled_toggle, enabled_label, enabled_class, login_confirm) = if u.enabled {
         (
             "0",
@@ -100,6 +122,7 @@ fn render_user_row(u: &AdminUserRow, viewer: &UserSession, now: i64) -> String {
         USER_ACTIONS_TPL
             .replace("__USER_ID__", &u.id.to_string())
             .replace("__USER_NAME__", &esc(&full_name))
+            .replace("__USER_EMAIL__", &esc(&u.email))
             .replace("__ROLE_ADMIN_SEL__", sel_admin)
             .replace("__ROLE_MOD_SEL__", sel_mod)
             .replace("__ROLE_USER_SEL__", sel_user)
@@ -119,6 +142,8 @@ fn render_user_row(u: &AdminUserRow, viewer: &UserSession, now: i64) -> String {
         .replace("__CREATED_AT__", &fmt_ts(Some(u.created_at)))
         .replace("__LOGIN_BADGE__", login_badge)
         .replace("__DELETION_BADGE__", deletion_badge)
+        .replace("__GRID_BADGE__", grid_badge)
+        .replace("__GRID_PANEL__", &grid_panel)
         .replace("__ROW_CLASS__", row_class)
         .replace("__ACTIONS__", &actions)
 }

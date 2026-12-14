@@ -1,4 +1,4 @@
-mod account_db;
+pub mod account_db;
 
 use actix_session::Session;
 use actix_web::{

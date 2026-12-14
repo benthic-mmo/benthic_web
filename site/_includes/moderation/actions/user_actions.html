@@ -10,12 +10,25 @@
     </label>
     <button type="submit" class="btn-mini">Save</button>
   </form>
+</div>
 
+<div class="row-actions row-actions-secondary">
   <form method="post" action="/moderation/users/reset_password" class="inline-action">
     <input type="hidden" name="user_id" value="__USER_ID__">
     <button type="submit" class="btn-mini">Reset Password</button>
   </form>
 
+  <form method="post" action="/moderation/users/change_email" class="inline-action inline-email">
+    <input type="hidden" name="user_id" value="__USER_ID__">
+    <label>Email:
+      <input type="email" name="email" value="__USER_EMAIL__" required
+             class="text-mini email-input">
+    </label>
+    <button type="submit" class="btn-mini">Update email</button>
+  </form>
+</div>
+
+<div class="row-actions row-actions-danger">
   <form method="post" action="/moderation/users/disable_login" class="inline-action"
         __LOGIN_CONFIRM__>
     <input type="hidden" name="user_id" value="__USER_ID__">

@@ -60,8 +60,6 @@
 
 .admin-row[open] > summary::before { transform: rotate(90deg); }
 
-.admin-row > summary:hover { background: rgba(255, 255, 255, 0.04); }
-.admin-row[open] > summary { background: rgba(255, 255, 255, 0.06); }
 
 .summary-name  { font-weight: 600; }
 .summary-email { opacity: 0.8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -89,13 +87,54 @@
 }
 .row-body p { margin: 0.3rem 0; }
 
+
 .row-actions {
   display: flex;
+  flex-direction: row;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
   margin-top: 0.6rem;
   padding-top: 0.6rem;
   border-top: 1px dashed {{ site.data.settings.colors.primary_lighter }};
+}
+
+.row-actions-secondary,
+.row-actions-danger {
+  margin-top: 0.25rem;
+  padding-top: 0.5rem;
+}
+
+.row-actions > form {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0.35rem;
+  width: auto;
+  margin: 0;
+}
+
+.row-actions > form label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.row-actions > form button {
+  align-self: auto;
+  width: auto;
+  min-width: 0;
+}
+
+.row-actions > form input,
+.row-actions > form select {
+  width: auto;
+}
+
+.row-actions > form input,
+.row-actions > form select {
+  width: auto;
 }
 
 .inline-role,
@@ -108,15 +147,18 @@
 
 .inline-role label { display: inline-flex; align-items: center; gap: 0.35rem; }
 
-
-
 .btn-mini {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0.3rem 0.6rem;
+  box-sizing: border-box;
+  height: 30px;
+  min-height: 30px;
+  max-height: 30px;
+  padding: 0 0.6rem;
   font-size: 0.82rem;
-  font-weight: 600;
+  font-family: inherit;
+  line-height: 1;
   border-radius: 6px;
   border: 1px solid {{ site.data.settings.colors.primary_lighter }};
   background: transparent;
@@ -124,7 +166,6 @@
   cursor: pointer;
   transition: background-color 0.15s ease;
 }
-.btn-mini:hover { background: rgba(255, 255, 255, 0.08); }
 
 .btn-mini.danger {
   border-color: {{ site.data.settings.colors.danger | default: '#e5484d' }};
@@ -132,13 +173,71 @@
 }
 .btn-mini.danger:hover { background: rgba(229, 72, 77, 0.12); }
 
-.muted {
-  opacity: 0.55;
-  font-size: 0.8rem;
-  margin-left: 0.35rem;
+.row-actions .role-select {
+  box-sizing: border-box;
+  height: 30px;
+  min-height: 30px;
+  max-height: 30px;
+  padding: 0 0.4rem;
+  font-size: 0.82rem;
+  font-family: inherit;
+  line-height: 1;
+  border: 1px solid {{ site.data.settings.colors.primary_lighter }};
+  border-radius: 6px;
+  background: {{ site.data.settings.colors.primary_darker }};
+  color: inherit;
+  cursor: pointer;
 }
 
-.admin-panel form {
+.row-actions .text-mini {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  min-height: 30px;
+  max-height: 30px;
+  padding: 0 0.4rem;
+  font-size: 0.82rem;
+  font-family: inherit;
+  line-height: 1;
+  border: 1px solid {{ site.data.settings.colors.primary_lighter }};
+  border-radius: 6px;
+  background: {{ site.data.settings.colors.primary_darker }};
+  color: inherit;
+  width: auto;
+  min-width: 0;
+}
+
+.row-actions .text-mini::placeholder { opacity: 0.5; }
+
+.row-actions .text-mini:focus,
+.row-actions .role-select:focus,
+.btn-mini:focus {
+  background: {{ site.data.settings.colors.primary_darker }};
+  color: inherit;
+  outline: 2px solid {{ site.data.settings.colors.tertiary }};
+  outline-offset: 1px;
+}
+
+.grid-panel { margin: .75rem 0; padding: .5rem .75rem; border-radius: 4px; min-width: 0; }
+.grid-linked   { border: 1px solid #b6d7b6; }
+.grid-unlinked { border: 1px solid #e0b970; }
+
+.grid-panel dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .25rem .75rem;
+  margin: 0;
+}
+.grid-panel dt { font-weight: 600; }
+.grid-panel dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.admin-panel form:not(.row-actions *) {
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -154,10 +253,16 @@
   min-width: 0;
 }
 
-.admin-panel form button {
+.admin-panel form:not(.row-actions *) button {
   align-self: flex-start;
   width: auto;
   min-width: 160px;
+}
+
+.muted {
+  opacity: 0.55;
+  font-size: 0.8rem;
+  margin-left: 0.35rem;
 }
 
 @media (max-width: 700px) {
@@ -182,51 +287,6 @@
   }
 
   .row-body { padding-left: 1rem; }
-}
 
-.row-actions {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.6rem;
-  padding-top: 0.6rem;
-  border-top: 1px dashed {{ site.data.settings.colors.primary_lighter }};
-}
 
-.row-actions > form {
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 0.35rem;
-  width: auto;
-  margin: 0;
-}
-
-.row-actions > form button {
-  align-self: auto;
-  width: auto;
-  min-width: 0;
-}
-
-.row-actions > form input,
-.row-actions > form select {
-  width: auto;
-}
-
-.row-actions .role-select {
-  box-sizing: border-box;
-  height: 30px;
-  min-height: 30px;
-  max-height: 30px;
-  padding: 0 0.4rem;
-  font-size: 0.82rem;
-  line-height: 1;
-  border: 1px solid {{ site.data.settings.colors.primary_lighter }};
-  border-radius: 6px;
-  background: {{ site.data.settings.colors.primary_darker }};
-  color: inherit;
-  cursor: pointer;
 }
