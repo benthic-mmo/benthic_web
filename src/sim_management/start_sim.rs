@@ -22,7 +22,22 @@ const ROBUST_INI: &str = "Robust.ini";
 const OPENSIM_INI: &str = "OpenSim.ini";
 const GRID_COMMON_INI: &str = "config-include/GridCommon.ini";
 const REGIONS_INI: &str = "Regions/Regions.ini";
-
+const ROBUST_SERVICES: &[&str] = &[
+    "AssetService",
+    "InventoryService",
+    "GridService",
+    "EstateService",
+    "AvatarService",
+    "AgentPreferencesService",
+    "PresenceService",
+    "UserAccountService",
+    "GridUserService",
+    "AuthenticationService",
+    "FriendsService",
+    "MapImageService",
+    "MuteListService",
+    "UserAgentService",
+];
 /// This generates a local db.
 /// ignores the config you have in your cfg unless set.
 const DATABASE_NAME: &str = "opensim";
@@ -59,7 +74,6 @@ pub fn initialize_ini(
         &opensim_path.join(OPENSIM_INI),
         &opensim_path.join("OpenSim.ini.example"),
     )?;
-
     ensure_ini(
         &opensim_path.join(GRID_COMMON_INI),
         &opensim_path.join("config-include/GridCommon.ini.example"),
@@ -78,25 +92,12 @@ pub fn initialize_ini(
     let console_password = generate_password();
 
     let regions_ini = opensim_path.join(REGIONS_INI);
-    update_ini_setting(
-        &regions_ini,
-        //TODO: we this works only when the region is default. fix this immediately.
-        "default",
-        "ExternalHostName",
-        &format!("\"{public_host}\""),
-    )?;
-    update_ini_setting(
-        &regions_ini,
-        "default",
-        "InternalPort",
-        &grid.udp_port.to_string(),
-    )?;
 
+    // FIX #1: single console loop (was duplicated)
     for (filename, port) in [(ROBUST_INI, "8004"), (OPENSIM_INI, "8005")] {
         let ini = opensim_path.join(filename);
 
         update_ini_setting(&ini, "Network", "ConsoleUser", "\"benthic\"")?;
-
         update_ini_setting(
             &ini,
             "Network",
@@ -109,8 +110,45 @@ pub fn initialize_ini(
 
     let robust_ini = opensim_path.join(ROBUST_INI);
 
+    // FIX #2: region names with spaces need underscores in the Region_* key
+    let region_name = update_all_region_sections(&regions_ini, &public_host, grid.udp_port)?;
+    let region_key = region_name.replace(' ', "_");
+    update_ini_setting(
+        &robust_ini,
+        "GridService",
+        &format!("Region_{region_key}"),
+        "\"DefaultRegion,FallbackRegion\"",
+    )?;
+
     update_ini_setting(&robust_ini, "Hypergrid", "GatekeeperURI", &gatekeeper)?;
     update_ini_setting(&robust_ini, "Hypergrid", "HomeURI", &gatekeeper)?;
+
+    // Robust's listeners come from [Const] PublicPort/PrivatePort,
+    // substituted into the [ServiceList] connector ports.
+    update_ini_setting(
+        &robust_ini,
+        "Const",
+        "PublicPort",
+        &format!("\"{}\"", grid.grid_port),
+    )?;
+    update_ini_setting(
+        &robust_ini,
+        "Const",
+        "PrivatePort",
+        &format!("\"{}\"", grid.internal_port),
+    )?;
+    update_ini_setting(
+        &robust_ini,
+        "Const",
+        "BaseHostname",
+        &format!("\"{public_host}\""),
+    )?;
+    update_ini_setting(
+        &robust_ini,
+        "Const",
+        "BaseURL",
+        &format!("\"http://{public_host}\""),
+    )?;
 
     update_ini_setting(
         &robust_ini,
@@ -118,17 +156,8 @@ pub fn initialize_ini(
         "AllowSetPassword",
         "true",
     )?;
-
     update_ini_setting(&robust_ini, "UserAccountService", "AllowCreateUser", "true")?;
-
     update_ini_setting(&robust_ini, "UserAccountService", "AllowSetAccount", "true")?;
-
-    update_ini_setting(
-        &robust_ini,
-        "GridService",
-        "Region_default",
-        "\"DefaultRegion\"",
-    )?;
 
     let opensim_ini = opensim_path.join(OPENSIM_INI);
 
@@ -144,7 +173,6 @@ pub fn initialize_ini(
         "http_listener_port",
         &grid.http_port.to_string(),
     )?;
-    // Advertise the public hostname for the simulator.
     update_ini_setting(
         &opensim_ini,
         "Network",
@@ -152,7 +180,13 @@ pub fn initialize_ini(
         &format!("\"{public_host}\""),
     )?;
 
-    configure_grid_common_ini(opensim_path, &internal_url)?;
+    configure_grid_common_ini(
+        opensim_path,
+        &internal_url,
+        &public_host,
+        grid.grid_port,
+        grid.internal_port,
+    )?;
 
     configure_grid_info(&robust_ini, base_url, &gatekeeper, grid_name, grid)?;
 
@@ -163,9 +197,70 @@ pub fn initialize_ini(
     Ok(managed_password)
 }
 
-fn configure_grid_common_ini(opensim_path: &Path, grid_url: &str) -> Result<()> {
+fn update_all_region_sections(path: &Path, public_host: &str, udp_port: i64) -> Result<String> {
+    let mut first_region: Option<String> = None;
+
+    update_ini(path, |lines| {
+        let mut sections: Vec<String> = lines
+            .iter()
+            .filter_map(|l| {
+                let t = l.trim();
+                if t.starts_with('[')
+                    && t.ends_with(']')
+                    && !t.starts_with(';')
+                    && !t.starts_with('#')
+                {
+                    Some(t[1..t.len() - 1].to_string())
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        if sections.is_empty() {
+            sections.push("Default Region".to_string());
+        }
+
+        for section in &sections {
+            upsert_ini_key(
+                lines,
+                section,
+                "ExternalHostName",
+                &format!("\"{public_host}\""),
+            );
+            upsert_ini_key(lines, section, "InternalPort", &udp_port.to_string());
+        }
+
+        first_region = sections.into_iter().next();
+    })?;
+
+    first_region.context("No region sections found in Regions.ini")
+}
+
+fn configure_grid_common_ini(
+    opensim_path: &Path,
+    grid_url: &str,
+    public_host: &str,
+    public_port: i64,
+    private_port: i64,
+) -> Result<()> {
     let ini = opensim_path.join(GRID_COMMON_INI);
     let internal_url = format!("\"{}\"", grid_url.trim_end_matches('/'));
+
+    // The example's HomeURI/GatekeeperURI substitute ${Const|...},
+    // so set the Const values AND the keys explicitly.
+    update_ini_setting(
+        &ini,
+        "Const",
+        "BaseURL",
+        &format!("\"http://{public_host}\""),
+    )?;
+    update_ini_setting(&ini, "Const", "PublicPort", &format!("\"{public_port}\""))?;
+    update_ini_setting(&ini, "Const", "PrivatePort", &format!("\"{private_port}\""))?;
+
+    let gatekeeper = format!("\"http://{public_host}:{public_port}/\"");
+    update_ini_setting(&ini, "Hypergrid", "GatekeeperURI", &gatekeeper)?;
+    update_ini_setting(&ini, "Hypergrid", "HomeURI", &gatekeeper)?;
 
     for (section, key) in [
         ("AssetService", "AssetServerURI"),
@@ -260,11 +355,9 @@ fn configure_database_ini(
             "\"Data Source={};Port={};Database={DATABASE_NAME};User ID={};Password={};Old Guids=true;SslMode=None;\"",
             db.url, db.port, db.username, db.password,
         ),
-
         (None, Some(password)) => format!(
             "\"Data Source={DATABASE_HOST};Port={DATABASE_PORT};Database={DATABASE_NAME};User ID={DATABASE_USER};Password={password};Old Guids=true;SslMode=None;\"",
         ),
-
         _ => bail!("Invalid database configuration"),
     };
 
@@ -278,19 +371,31 @@ fn configure_database_ini(
                 "StorageProvider",
                 "\"OpenSim.Data.MySQL.dll\"",
             );
-
             upsert_ini_key(
                 lines,
                 "DatabaseService",
                 "ConnectionString",
                 &connection_string,
             );
+
+            // Robust service sections override [DatabaseService]; the HG
+            // example ships several with uncommented SQLite providers.
+            if filename == ROBUST_INI {
+                for section in ROBUST_SERVICES {
+                    upsert_ini_key(
+                        lines,
+                        section,
+                        "StorageProvider",
+                        "\"OpenSim.Data.MySQL.dll\"",
+                    );
+                    upsert_ini_key(lines, section, "ConnectionString", &connection_string);
+                }
+            }
         })?;
     }
 
     Ok(managed_password)
 }
-
 fn generate_password() -> String {
     rand::rng()
         .sample_iter(&Alphanumeric)
