@@ -14,6 +14,14 @@ grid:
   http_port: 9000
   udp_port: 9000
 
+# since opensim and robust are set to run as "rest" and have no console interface, commands must be sent in through the rest API. 
+# the endpoint for this is /admin/console 
+# this sets the username and password for the admin console
+console:
+  url: "http://127.0.0.1"
+  port: 9200
+  user: "benthic"
+  pass: "yourpassword"
 
 # The sql database of the running grid.
 # This allows for using a remote db when running in manage_sim mode, and allows for exporting existing users into the web system.

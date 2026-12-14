@@ -19,7 +19,7 @@ pub async fn opensim_create_account(
     let robust_url = format!(
         "{}:{}/accounts",
         config.grid.grid_url.trim_end_matches('/'),
-        config.grid.grid_port
+        config.grid.internal_port
     );
     let principal_id = Uuid::new_v4().to_string();
 

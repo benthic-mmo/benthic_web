@@ -11,6 +11,7 @@ use crate::{
         health::{GridStatus, check_grid_reachable, health, start_grid_monitor},
     },
     main_templates::{current_user, render_page},
+    routes::administration::AdminState,
     sim_management::{
         plugins::plugin_manager,
         start_sim::{initialize_ini, initialize_opensim},
@@ -31,7 +32,13 @@ use actix_web::{
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::SqlitePoolOptions;
-use std::{borrow::Cow, path::PathBuf, time::Duration};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 #[derive(Debug, Clone)]
 pub(crate) enum RedirectTarget {
@@ -145,6 +152,7 @@ pub struct SiteConfig {
     pub enable_ini_editing: bool,
     pub opensim: Option<OpensimPaths>,
     pub db: Option<SimDatabase>,
+    pub console: Option<ConsoleConfig>,
     pub plugins: Option<Plugins>,
     pub logo_email: String,
     pub import_users: bool,
@@ -220,6 +228,15 @@ pub struct GridConfig {
     pub internal_port: i64,
     pub http_port: i64,
     pub udp_port: i64,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct ConsoleConfig {
+    pub user: String,
+    pub pass: String,
+    pub url: String,
+    pub robust_port: i64,
+    pub opensim_port: i64,
 }
 
 /// SMTP config from config.yaml
@@ -493,6 +510,7 @@ async fn main() -> std::io::Result<()> {
         match initialize_ini(
             &opensim.bin_path,
             &cfg.grid,
+            &cfg.console,
             &cfg.base_url,
             &cfg.db,
             &cfg.grid_name,
@@ -566,6 +584,12 @@ async fn main() -> std::io::Result<()> {
     let session_key = Key::from(secret_string.as_bytes());
     let token_key = web::Data::new(secret_string);
 
+    let admin_state = web::Data::new(AdminState {
+        client: reqwest::Client::new(),
+        config: site_config.clone(),
+        sessions: Arc::new(Mutex::new(HashMap::new())),
+    });
+
     // create a governor to ensure the site doesn't get DDOSsed
     let governor_conf = GovernorConfigBuilder::default()
         .key_extractor(RateLimitKeyExtractor)
@@ -579,6 +603,7 @@ async fn main() -> std::io::Result<()> {
         let mut app = App::new()
             .app_data(site_config.clone())
             .app_data(token_key.clone())
+            .app_data(admin_state.clone())
             .app_data(web::Data::new(pool.clone()))
             .app_data(web::Data::new(http_client.clone()))
             .app_data(web::Data::new(grid_url.clone()))
@@ -594,8 +619,8 @@ async fn main() -> std::io::Result<()> {
             .configure(routes::registration::configure)
             .configure(routes::account::configure)
             .configure(routes::login::configure)
-            .configure(routes::moderation::configure);
-
+            .configure(routes::moderation::configure)
+            .configure(routes::administration::configure);
         if let Some(plugins) = &site_config.plugins {
             if plugins.bans.enabled {
                 app = app.configure(plugins::bans::configure(plugins.bans.db_path.clone()));

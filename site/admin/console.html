@@ -1,0 +1,196 @@
+---
+layout: default
+title: Benthic Admin Console
+---
+
+<div class="bubble surface-elevated wavy admin-console">
+  <div class="admin-tabs" role="tablist">
+    <button type="button" class="admin-tab" data-kind="opensim" role="tab">OpenSim</button>
+    <button type="button" class="admin-tab" data-kind="robust" role="tab">Robust</button>
+  </div>
+
+  <pre id="admin-output" class="admin-output" aria-live="polite" readonly></pre>
+
+  <div id="admin-resize" class="admin-resize" title="Drag to resize"></div>
+
+  <form id="admin-command-form" class="admin-command-row row-actions">
+    <input type="text" id="admin-command" class="admin-command-input"
+           placeholder="Type a command..." autocomplete="off">
+    <button type="submit" class="admin-command-submit btn-mini">Submit</button>
+  </form>
+
+</div>
+<style>
+  {% include styles/admin.css %}
+
+  .admin-tabs {
+    display: flex;
+    gap: 0.25rem;
+    margin-bottom: 0.5rem;
+  }
+  .admin-tab {
+    padding: 0.4rem 0.9rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    border: 1px solid #ccc;
+    border-bottom: none;
+    border-radius: 6px 6px 0 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
+  .admin-tab.active {
+    background: #f2f2f2;
+    color: #222;
+  }
+
+.admin-console {
+  position: relative;
+}
+
+.admin-resize {
+  height: 10px;
+  cursor: ns-resize;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  user-select: none;
+}
+.admin-resize::after {
+  content: "";
+  width: 18px;
+  height: 18px;
+  border-right: 2px solid #999;
+  border-bottom: 2px solid #999;
+  transform: rotate(45deg);
+  opacity: 0.6;
+}
+.admin-resize:hover::after { opacity: 1; }
+</style>
+<script>
+  const output = document.getElementById('admin-output');
+  const form = document.getElementById('admin-command-form');
+  const input = document.getElementById('admin-command');
+  const tabs = Array.from(document.querySelectorAll('.admin-tab'));
+  const resizeHandle = document.getElementById('admin-resize');
+
+  // Per-console state: token + accumulated output text
+  const state = {
+    opensim: { token: null, buffer: '' },
+    robust:  { token: null, buffer: '' },
+  };
+  let activeKind = 'opensim';
+
+  // Load saved heights per kind
+  const STORAGE_KEY = 'admin-console-heights';
+  let heights = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+
+  function applyHeight(kind) {
+    const h = heights[kind];
+    output.style.height = h ? `${h}px` : '';
+    output.style.maxHeight = 'none';
+  }
+
+  function render() {
+    output.textContent = state[activeKind].buffer;
+    output.scrollTop = output.scrollHeight;
+  }
+
+  function append(kind, text) {
+    state[kind].buffer += text;
+    if (kind === activeKind) render();
+  }
+
+  function setActive(kind) {
+    activeKind = kind;
+    tabs.forEach(t => t.classList.toggle('active', t.dataset.kind === kind));
+    render();
+    applyHeight(kind);
+  }
+
+  async function openSession(kind) {
+    try {
+      const res = await fetch('/admin/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ kind })
+      });
+      const d = await res.json();
+      if (d.token) {
+        state[kind].token = d.token;
+        append(kind, `[${kind} session ready]\n`);
+      } else {
+        append(kind, `[${kind} session error: ${d.error || 'unknown'}]\n`);
+      }
+    } catch (e) {
+      append(kind, `[${kind} session request failed: ${e}]\n`);
+    }
+  }
+
+  // Drag logic
+  resizeHandle.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = output.getBoundingClientRect().height;
+    resizeHandle.setPointerCapture(e.pointerId);
+
+    function onMove(ev) {
+      const delta = ev.clientY - startY;
+      const next = Math.max(120, startHeight + delta);
+      output.style.height = `${next}px`;
+      heights[activeKind] = next;
+    }
+
+    function onUp(ev) {
+      resizeHandle.releasePointerCapture(ev.pointerId);
+      resizeHandle.removeEventListener('pointermove', onMove);
+      resizeHandle.removeEventListener('pointerup', onUp);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(heights));
+    }
+
+    resizeHandle.addEventListener('pointermove', onMove);
+    resizeHandle.addEventListener('pointerup', onUp);
+  });
+
+  tabs.forEach(t => t.addEventListener('click', () => setActive(t.dataset.kind)));
+
+  // Open both sessions on load
+  openSession('opensim');
+  openSession('robust');
+  setActive('opensim');
+
+  addEventListener('pagehide', () => {
+    for (const kind of ['opensim', 'robust']) {
+      const t = state[kind].token;
+      if (t) navigator.sendBeacon('/admin/session/close', new URLSearchParams({ token: t }));
+    }
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const cmd = input.value.trim();
+    if (!cmd) return;
+
+    const kind = activeKind;
+    append(kind, `\n$ ${cmd}\n`);
+    input.value = '';
+    input.focus();
+
+    const tok = state[kind].token;
+    if (!tok) {
+      append(kind, '[no session — command not sent]\n');
+      return;
+    }
+
+    try {
+      const res = await fetch('/admin/command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ command: cmd, token: tok })
+      });
+      append(kind, (await res.text()) + '\n');
+    } catch (e) {
+      append(kind, `[command request failed: ${e}]\n`);
+    }
+  });
+</script>

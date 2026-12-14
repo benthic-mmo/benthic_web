@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{GridConfig, OpensimPaths, SimDatabase};
+use crate::{ConsoleConfig, GridConfig, OpensimPaths, SimDatabase};
 
 /// currently unused.
 /// these can be used to kill the managed processes.
@@ -51,6 +51,7 @@ const DATABASE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 pub fn initialize_ini(
     opensim_path: &Path,
     grid: &GridConfig,
+    console: &Option<ConsoleConfig>,
     base_url: &str,
     external_db: &Option<SimDatabase>,
     grid_name: &str,
@@ -89,28 +90,33 @@ pub fn initialize_ini(
         grid.internal_port
     );
 
-    let console_password = generate_password();
-
     let regions_ini = opensim_path.join(REGIONS_INI);
 
-    // FIX #1: single console loop (was duplicated)
-    for (filename, port) in [(ROBUST_INI, "8004"), (OPENSIM_INI, "8005")] {
+    let console = match console {
+        Some(c) => c,
+        None => &ConsoleConfig {
+            user: "opensim".to_string(),
+            pass: generate_password(),
+            url: grid.grid_url.clone(),
+            robust_port: 8004,
+            opensim_port: 8005,
+        },
+    };
+
+    for (filename, port_key, port) in [
+        (ROBUST_INI, "ConsolePort", console.robust_port),
+        (OPENSIM_INI, "console_port", console.opensim_port),
+    ] {
         let ini = opensim_path.join(filename);
 
-        update_ini_setting(&ini, "Network", "ConsoleUser", "\"benthic\"")?;
-        update_ini_setting(
-            &ini,
-            "Network",
-            "ConsolePass",
-            &format!("\"{console_password}\""),
-        )?;
-        update_ini_setting(&ini, "Network", "ConsolePort", port)?;
+        update_ini_setting(&ini, "Network", "ConsoleUser", &console.user)?;
+        update_ini_setting(&ini, "Network", "ConsolePass", &console.pass)?;
+        update_ini_setting(&ini, "Network", port_key, &port.to_string())?;
         update_ini_setting(&ini, "Startup", "console", "rest")?;
     }
 
     let robust_ini = opensim_path.join(ROBUST_INI);
 
-    // FIX #2: region names with spaces need underscores in the Region_* key
     let region_name = update_all_region_sections(&regions_ini, &public_host, grid.udp_port)?;
     let region_key = region_name.replace(' ', "_");
     update_ini_setting(
@@ -123,8 +129,6 @@ pub fn initialize_ini(
     update_ini_setting(&robust_ini, "Hypergrid", "GatekeeperURI", &gatekeeper)?;
     update_ini_setting(&robust_ini, "Hypergrid", "HomeURI", &gatekeeper)?;
 
-    // Robust's listeners come from [Const] PublicPort/PrivatePort,
-    // substituted into the [ServiceList] connector ports.
     update_ini_setting(
         &robust_ini,
         "Const",
@@ -247,8 +251,6 @@ fn configure_grid_common_ini(
     let ini = opensim_path.join(GRID_COMMON_INI);
     let internal_url = format!("\"{}\"", grid_url.trim_end_matches('/'));
 
-    // The example's HomeURI/GatekeeperURI substitute ${Const|...},
-    // so set the Const values AND the keys explicitly.
     update_ini_setting(
         &ini,
         "Const",

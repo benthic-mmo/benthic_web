@@ -5,3 +5,4 @@ site/vendor
 .session_key.txt
 .session.db
 config.yml 
+emails
