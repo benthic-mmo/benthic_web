@@ -114,7 +114,7 @@ fn install_plugin(
 
     let checkout = resolve_checkout(opensim_path, plugins_repo)?;
 
-    if checkout.join(".git").is_dir() {
+    if is_remote_repository(plugins_repo) {
         run_git(
             &["sparse-checkout", "set", BANS_CRATE, REPORT_CRATE],
             Some(&checkout),
@@ -180,6 +180,15 @@ fn resolve_checkout(opensim_path: &Path, repo: &str) -> Result<PathBuf> {
         let checkout = opensim_path.join("benthic_plugins");
 
         if checkout.join(".git").is_dir() {
+            // If it's already cloned, fetch the latest changes before returning
+            info!("Fetching latest changes for plugins from {}", repo);
+
+            run_git(&["fetch", "--all", "--tags"], Some(&checkout))
+                .context("Failed to fetch latest plugins from remote")?;
+
+            run_git(&["reset", "--hard", "origin/main"], Some(&checkout))
+                .context("Failed to reset checkout to origin/main")?;
+
             return Ok(checkout);
         }
 

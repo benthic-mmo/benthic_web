@@ -10,6 +10,10 @@ pub struct UserRow {
     pub verified: i64,
     pub role: i64,
     pub enabled: bool,
+    pub grid_principal_id: Option<String>,
+    pub grid_first_name: Option<String>,
+    pub grid_last_name: Option<String>,
+    pub grid_linked: bool,
 }
 
 impl UserRow {
@@ -35,7 +39,8 @@ pub enum UpsertOutcome {
 pub async fn find_by_email(pool: &SqlitePool, email: &str) -> Result<Option<UserRow>, sqlx::Error> {
     sqlx::query_as::<_, UserRow>(
         r#"
-        SELECT id, first_name, last_name, email, password_hash, verified, role, enabled
+        SELECT id, first_name, last_name, email, password_hash, verified, role, enabled,
+               grid_principal_id, grid_first_name, grid_last_name, grid_linked
         FROM users
         WHERE email = ? COLLATE NOCASE
         LIMIT 1
@@ -53,7 +58,8 @@ pub async fn find_by_username(
 ) -> Result<Option<UserRow>, sqlx::Error> {
     sqlx::query_as::<_, UserRow>(
         r#"
-        SELECT id, first_name, last_name, email, password_hash, verified, role, enabled
+        SELECT id, first_name, last_name, email, password_hash, verified, role, enabled,
+               grid_principal_id, grid_first_name, grid_last_name, grid_linked
         FROM users
         WHERE first_name = ? COLLATE NOCASE
           AND last_name  = ? COLLATE NOCASE
@@ -69,7 +75,8 @@ pub async fn find_by_username(
 pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<UserRow>, sqlx::Error> {
     sqlx::query_as::<_, UserRow>(
         r#"
-        SELECT id, first_name, last_name, email, password_hash, verified, role, enabled
+        SELECT id, first_name, last_name, email, password_hash, verified, role, enabled,
+               grid_principal_id, grid_first_name, grid_last_name, grid_linked
         FROM users
         WHERE verification_token = ?
         "#,
@@ -82,7 +89,8 @@ pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<User
 pub async fn find_by_id(pool: &SqlitePool, user_id: i64) -> Result<Option<UserRow>, sqlx::Error> {
     sqlx::query_as::<_, UserRow>(
         r#"
-        SELECT id, first_name, last_name, email, password_hash, verified, role, enabled
+        SELECT id, first_name, last_name, email, password_hash, verified, role, enabled,
+               grid_principal_id, grid_first_name, grid_last_name, grid_linked
         FROM users
         WHERE id = ?
         "#,

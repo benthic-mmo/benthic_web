@@ -7,7 +7,7 @@ use sqlx::{
 use crate::{
     Permission, SimDatabase, SiteConfig,
     routes::email::{
-        ChallengeEmailType::{self},
+        ChallengeEmailType::{self, PasswordReset},
         send_challenge_email,
     },
 };
@@ -54,11 +54,10 @@ pub async fn import_opensim_users(
 
     let users = sqlx::query_as::<_, OpenSimUser>(
         r#"
-        SELECT FirstName, LastName, Email
-        FROM UserAccounts
-        WHERE Email IS NOT NULL
-          AND TRIM(Email) <> ''
-        "#,
+    SELECT PrincipalID, FirstName, LastName, Email
+    FROM UserAccounts
+    WHERE Email IS NOT NULL AND TRIM(Email) <> ''
+    "#,
     )
     .fetch_all(&opensim_pool)
     .await
@@ -111,17 +110,13 @@ pub async fn import_opensim_users(
 
         sqlx::query(
             r#"
-            INSERT INTO users (
-                first_name,
-                last_name,
-                email,
-                password_hash,
-                verification_token,
-                verified,
-                role,
-                approved
-            )
-            VALUES (?, ?, ?, NULL, ?, 0, ?, 1)
+                INSERT INTO users (
+                    first_name, last_name, email,
+                    password_hash, verification_token,
+                    verified, role, approved,
+                    grid_principal_id, grid_first_name, grid_last_name, grid_linked
+                )
+                VALUES (?, ?, ?, NULL, ?, 0, ?, 1, ?, ?, ?, 1)
             "#,
         )
         .bind(first_name)
@@ -159,4 +154,107 @@ pub async fn import_opensim_users(
     opensim_pool.close().await;
 
     Ok(stats)
+}
+
+pub async fn set_grid_link(
+    opensim_db: &SimDatabase,
+    site_pool: &SqlitePool,
+    cfg: &SiteConfig,
+    token_key: &str,
+    user_id: i64,
+    uuid: &str,
+    expected_first: &str,
+    expected_last: &str,
+    web_email: &str,
+) -> Result<()> {
+    let options = MySqlConnectOptions::new()
+        .host(&opensim_db.url)
+        .port(opensim_db.port)
+        .username(&opensim_db.username)
+        .password(&opensim_db.password)
+        .database("opensim");
+
+    let opensim_pool = MySqlPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .context("Failed to connect to OpenSim database for linking")?;
+
+    let grid_user: Option<(String, String)> =
+        sqlx::query_as("SELECT FirstName, LastName FROM UserAccounts WHERE PrincipalID = ?")
+            .bind(uuid)
+            .fetch_optional(&opensim_pool)
+            .await
+            .context("Failed to query OpenSim UserAccounts")?;
+
+    let Some((grid_first, grid_last)) = grid_user else {
+        return Err(anyhow::anyhow!("UUID not found on grid"));
+    };
+
+    if !grid_first.eq_ignore_ascii_case(expected_first)
+        || !grid_last.eq_ignore_ascii_case(expected_last)
+    {
+        return Err(anyhow::anyhow!(
+            "Name mismatch: grid has '{} {}', expected '{} {}'",
+            grid_first,
+            grid_last,
+            expected_first,
+            expected_last
+        ));
+    }
+
+    sqlx::query(
+        r#"
+        UPDATE UserAccounts 
+        SET Email = ? 
+        WHERE PrincipalID = ?
+        "#,
+    )
+    .bind(web_email)
+    .bind(uuid)
+    .execute(&opensim_pool)
+    .await
+    .context("Failed to update OpenSim account email")?;
+
+    opensim_pool.close().await;
+
+    sqlx::query(
+        r#"
+        UPDATE users
+        SET grid_principal_id = ?,
+            grid_first_name   = ?,
+            grid_last_name    = ?,
+            grid_linked       = 1,
+            password_hash     = NULL, -- Clear web password so they must reset
+            verified          = 1
+        WHERE id = ?
+        "#,
+    )
+    .bind(uuid)
+    .bind(&grid_first)
+    .bind(&grid_last)
+    .bind(user_id)
+    .execute(site_pool)
+    .await
+    .context("Failed to link user in local SQLite database")?;
+
+    let token = confirm_email::generate_token_with_expiration(
+        web_email.to_string(),
+        token_key.to_string(),
+        3600,
+    )
+    .context("Failed to generate link-grid password reset token")?;
+
+    let url = format!(
+        "{}/confirm?token={}",
+        cfg.base_url.trim_end_matches('/'),
+        token
+    );
+
+    if let Err(e) = send_challenge_email(cfg, web_email, expected_first, &url, PasswordReset).await
+    {
+        log::error!("set_grid_link: failed to send password reset email to {web_email}: {e}");
+    }
+
+    Ok(())
 }

@@ -81,10 +81,13 @@ pub(crate) fn render_hypergrid_page(
 pub(crate) fn render_hypergrid_user(user: &HypergridUser) -> String {
     HYPERGRID_USER_ROW_TPL
         .replace("__USER_ID__", &esc(&user.user_id))
+        .replace("__USER_NAME__", &esc(&user.user_name))
         .replace("__IP_ADDRESS__", &esc(&user.ip))
         .replace("__ID0__", &esc(&user.id0))
         .replace("__GRID__", &esc(&user.grid))
+        .replace("__FIRST_VISIT__", &esc(&user.first_visit))
         .replace("__LAST_ACCESS__", &esc(&user.last_visit))
+        .replace("__VISIT_COUNT__", &user.visit_count.to_string())
 }
 
 pub(crate) fn render_user_ban(ban: &BanRow) -> String {

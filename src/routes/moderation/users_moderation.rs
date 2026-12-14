@@ -1,21 +1,25 @@
 use crate::{
     Permission, RedirectTarget, SignupStatus, SiteConfig,
-    grid::accounts::{opensim_disable_account, opensim_enable_account},
+    grid::{
+        accounts::{opensim_create_account, opensim_disable_account, opensim_enable_account},
+        generate_accounts::set_grid_link,
+    },
     main_templates::{PER_PAGE, PageQuery},
     notices::{
         AppError::{
-            BadRequest, DbError, FailedToDeleteSimAccount, FailedToEnableSimAccount, Forbidden,
-            NotFound, RoleUnchanged, ServerError,
+            BadRequest, DbError, EmailTaken, FailedToCreateSimAccount, FailedToDeleteSimAccount,
+            FailedToEnableSimAccount, Forbidden, NotFound, RoleUnchanged, ServerError,
         },
         AppInfo::{
-            AlreadyVerified, ApprovalSent, LoginAlreadyDisabled, LoginAlreadyEnabled,
-            LoginDisabled, LoginEnabled, ResetLinkSet, RoleUpdated, UserDeleted,
-            UserMarkedForDeletion,
+            AlreadyVerified, ApprovalSent, GridAccountCreated, LoginAlreadyDisabled,
+            LoginAlreadyEnabled, LoginDisabled, LoginEnabled, ResetLinkSet, RoleUpdated,
+            UserDeleted, UserMarkedForDeletion, UserRejected,
         },
         redirect_with_error, redirect_with_info,
     },
     render_page,
     routes::{
+        account::account_db::{email_taken_by_other, set_pending_email},
         email::{
             ChallengeEmailType::{Confirmation, PasswordReset},
             send_challenge_email,
@@ -37,6 +41,7 @@ use log::{error, info};
 use reqwest::Client;
 use serde::Deserialize;
 use sqlx::SqlitePool;
+use uuid::Uuid;
 
 pub(crate) enum ApproveError {
     Token(String),
@@ -86,11 +91,159 @@ pub async fn mod_users(
     render_page(&html, Some(&actor.0), &cfg)
 }
 
+#[derive(Deserialize)]
+pub struct LinkGridForm {
+    pub user_id: i64,
+    pub uuid: String,
+}
+
+pub async fn mod_link_grid(
+    actor: RequireModerator,
+    form: web::Form<LinkGridForm>,
+    pool: web::Data<SqlitePool>,
+    config: web::Data<SiteConfig>,
+    token_key: web::Data<String>,
+) -> HttpResponse {
+    let target = match find_by_id(pool.get_ref(), form.user_id).await {
+        Ok(Some(u)) => u,
+        Ok(None) => return redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
+        Err(e) => {
+            error!("mod_link_grid: find_by_id failed for {}: {e}", form.user_id);
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
+    };
+
+    if !can_moderate(&actor.0, target.role, target.id) {
+        return redirect_with_error(RedirectTarget::ModerationUsers, Forbidden);
+    }
+
+    let Some(opensim_db) = config.db.as_ref() else {
+        error!("mod_link_grid: No OpenSim DB configured");
+        return redirect_with_error(RedirectTarget::ModerationUsers, ServerError);
+    };
+
+    let uuid = form.uuid.trim();
+
+    match set_grid_link(
+        opensim_db,
+        pool.get_ref(),
+        &config,
+        token_key.get_ref(),
+        target.id,
+        uuid,
+        &target.first_name,
+        &target.last_name,
+        &target.email,
+    )
+    .await
+    {
+        Ok(()) => redirect_with_info(RedirectTarget::ModerationUsers, ResetLinkSet),
+        Err(e) if e.to_string().contains("Name mismatch") => {
+            error!("mod_link_grid: {e}");
+            redirect_with_error(RedirectTarget::ModerationUsers, BadRequest)
+        }
+        Err(e) if e.to_string().contains("UUID not found") => {
+            error!("mod_link_grid: {e}");
+            redirect_with_error(RedirectTarget::ModerationUsers, NotFound)
+        }
+        Err(e) => {
+            error!("mod_link_grid: linking failed for {}: {e}", target.id);
+            redirect_with_error(RedirectTarget::ModerationUsers, ServerError)
+        }
+    }
+}
+
+pub async fn mod_generate_grid(
+    actor: RequireModerator,
+    form: web::Form<TargetUserForm>,
+    pool: web::Data<SqlitePool>,
+    client: web::Data<Client>,
+    config: web::Data<SiteConfig>,
+) -> HttpResponse {
+    let target = match find_by_id(pool.get_ref(), form.user_id).await {
+        Ok(Some(u)) => u,
+        Ok(None) => return redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
+        Err(e) => {
+            error!(
+                "mod_generate_grid: find_by_id failed for {}: {e}",
+                form.user_id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
+    };
+
+    if !can_moderate(&actor.0, target.role, target.id) {
+        return redirect_with_error(RedirectTarget::ModerationUsers, Forbidden);
+    }
+
+    if target.grid_linked {
+        return redirect_with_error(RedirectTarget::ModerationUsers, BadRequest);
+    }
+
+    let temp_password = Uuid::new_v4().to_string();
+
+    match opensim_create_account(
+        &client,
+        &pool,
+        &config,
+        &target.first_name,
+        &target.last_name,
+        &temp_password,
+        &target.email,
+        target.id,
+    )
+    .await
+    {
+        Ok(()) => redirect_with_info(RedirectTarget::ModerationUsers, GridAccountCreated),
+        Err(e) => {
+            error!(
+                "mod_generate_grid: create_account failed for {}: {e}",
+                target.id
+            );
+            redirect_with_error(RedirectTarget::ModerationUsers, FailedToCreateSimAccount)
+        }
+    }
+}
+
 /// form for performing an operation on a single user
 #[derive(Deserialize)]
 pub struct TargetUserForm {
     pub user_id: i64,
 }
+/// Reject a pending signup request: unconditionally remove the row.
+/// Only valid for unapproved requests; approved accounts must go through
+/// `mod_delete_user` so their grid linkage is handled.
+pub async fn mod_reject_user(
+    actor: RequireModerator,
+    form: web::Form<TargetUserForm>,
+    pool: web::Data<SqlitePool>,
+) -> HttpResponse {
+    let target = match find_by_id(pool.get_ref(), form.user_id).await {
+        Ok(Some(u)) => u,
+        Ok(None) => return redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
+        Err(e) => {
+            error!(
+                "mod_reject_user: find_by_id failed for {}: {e}",
+                form.user_id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
+    };
+
+    if !can_moderate(&actor.0, target.role, target.id) {
+        return redirect_with_error(RedirectTarget::ModerationUsers, Forbidden);
+    }
+
+    match delete_user(pool.get_ref(), target.id).await {
+        Ok(true) => redirect_with_info(RedirectTarget::ModerationUsers, UserRejected),
+        Ok(false) => redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
+        Err(e) => {
+            error!("mod_reject_user: delete_user failed for {}: {e}", target.id);
+            redirect_with_error(RedirectTarget::ModerationUsers, DbError)
+        }
+    }
+}
+
 /// mark user for deletion
 /// this doesn't actually delete the user unless the user has not been linked to a hypergrid account.
 /// this simply disables login and adds a field in the db to remove them
@@ -376,6 +529,106 @@ pub async fn approve_and_send(
         .map_err(ApproveError::Email)?;
 
     Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct ModEmailForm {
+    pub user_id: i64,
+    pub email: String,
+}
+
+pub async fn mod_change_email(
+    actor: RequireModerator,
+    form: web::Form<ModEmailForm>,
+    cfg: web::Data<SiteConfig>,
+    token_key: web::Data<String>,
+    pool: web::Data<SqlitePool>,
+) -> HttpResponse {
+    let target = match find_by_id(pool.get_ref(), form.user_id).await {
+        Ok(Some(u)) => u,
+        Ok(None) => return redirect_with_error(RedirectTarget::ModerationUsers, NotFound),
+        Err(e) => {
+            error!(
+                "mod_change_email: find_by_id failed for {}: {e}",
+                form.user_id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
+    };
+
+    if !can_moderate(&actor.0, target.role, target.id) {
+        return redirect_with_error(RedirectTarget::ModerationUsers, Forbidden);
+    }
+
+    let new_email = form.email.trim();
+
+    if new_email.is_empty() || !new_email.contains('@') {
+        return redirect_with_error(RedirectTarget::ModerationUsers, BadRequest);
+    }
+
+    if new_email.eq_ignore_ascii_case(&target.email) {
+        return redirect_with_error(RedirectTarget::ModerationUsers, BadRequest);
+    }
+
+    match email_taken_by_other(pool.get_ref(), new_email, target.id).await {
+        Ok(true) => return redirect_with_error(RedirectTarget::ModerationUsers, EmailTaken),
+        Ok(false) => {}
+        Err(e) => {
+            error!(
+                "mod_change_email: email_taken_by_other failed for user {}: {e}",
+                target.id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
+    }
+
+    let token = match confirm_email::generate_token_with_expiration(
+        new_email.to_string(),
+        token_key.get_ref().clone(),
+        3600,
+    ) {
+        Ok(t) => t,
+        Err(e) => {
+            error!(
+                "mod_change_email: token generation failed for user {}: {e}",
+                target.id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, ServerError);
+        }
+    };
+
+    match set_pending_email(pool.get_ref(), target.id, new_email, &token).await {
+        Ok(true) => {}
+        Ok(false) => {
+            error!(
+                "mod_change_email: set_pending_email affected 0 rows for user {}",
+                target.id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
+        Err(e) => {
+            error!(
+                "mod_change_email: set_pending_email failed for user {}: {e}",
+                target.id
+            );
+            return redirect_with_error(RedirectTarget::ModerationUsers, DbError);
+        }
+    }
+
+    // Send email
+    let url = format!(
+        "{}/confirm_email_change?token={}",
+        cfg.base_url.trim_end_matches('/'),
+        token
+    );
+    if let Err(e) =
+        send_challenge_email(&cfg, new_email, &target.first_name, &url, PasswordReset).await
+    {
+        error!("mod_change_email: send failed for user {}: {e}", target.id);
+        return redirect_with_error(RedirectTarget::ModerationUsers, ServerError);
+    }
+
+    redirect_with_info(RedirectTarget::ModerationUsers, ResetLinkSet)
 }
 
 /// Enable or disable user login

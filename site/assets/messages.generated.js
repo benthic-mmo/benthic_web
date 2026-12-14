@@ -57,4 +57,6 @@ export const INFOS = {
   "login_disabled": "Login has been disabled for this account.",
   "login_enabled": "Login has been enabled for this account.",
   "user_marked_for_deletion": "The user has been marked for deletion.",
+  "user_rejected": "Pending user successfully rejected.",
+  "grid_account_created": "Grid account successfully created!",
 };

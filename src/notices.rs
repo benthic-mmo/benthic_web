@@ -90,6 +90,9 @@ macro_rules! info_table {
             (LoginDisabled,          "login_disabled",               "Login has been disabled for this account."),
             (LoginEnabled,           "login_enabled",                "Login has been enabled for this account."),
             (UserMarkedForDeletion,  "user_marked_for_deletion",     "The user has been marked for deletion."),
+            (UserRejected,           "user_rejected",                "Pending user successfully rejected."),
+            (GridAccountCreated,     "grid_account_created",         "Grid account successfully created!"),
+
         }
     };
 }

@@ -3,8 +3,9 @@ use actix_web::web;
 use crate::routes::moderation::{
     email_moderation::{email_create_ban, email_delete_ban, moderation_email},
     users_moderation::{
-        mod_approve_user, mod_delete_user, mod_disable_login, mod_resend_confirmation,
-        mod_reset_password, mod_set_role, mod_users,
+        mod_approve_user, mod_change_email, mod_delete_user, mod_disable_login, mod_generate_grid,
+        mod_link_grid, mod_reject_user, mod_resend_confirmation, mod_reset_password, mod_set_role,
+        mod_users,
     },
 };
 
@@ -22,6 +23,10 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route("/users/approve", web::post().to(mod_approve_user))
             .route("/users/delete", web::post().to(mod_delete_user))
             .route("/users/reset_password", web::post().to(mod_reset_password))
+            .route("/users/reject", web::post().to(mod_reject_user))
+            .route("/users/change_email", web::post().to(mod_change_email))
+            .route("/users/link_grid", web::post().to(mod_link_grid))
+            .route("/users/generate_grid", web::post().to(mod_generate_grid))
             .route(
                 "/users/resend-confirmation",
                 web::post().to(mod_resend_confirmation),

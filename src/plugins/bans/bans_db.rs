@@ -1,13 +1,16 @@
 use sqlx::FromRow;
 use sqlx::SqlitePool;
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug, FromRow)]
 pub struct HypergridUser {
     pub user_id: String,
+    pub user_name: String,
     pub ip: String,
     pub id0: String,
     pub grid: String,
+    pub first_visit: String,
     pub last_visit: String,
+    pub visit_count: i64,
 }
 
 #[derive(Debug, FromRow)]
@@ -114,14 +117,25 @@ pub async fn list_hypergrid_users_page(
         .fetch_one(pool)
         .await?;
 
+    let offset = (page.max(1) - 1) * per_page;
     let users = sqlx::query_as::<_, HypergridUser>(
-        "SELECT user_id, ip, id0, grid, last_visit
-         FROM user_log
-         ORDER BY created_at DESC, id DESC
-         LIMIT ?1 OFFSET ?2",
+        "
+    SELECT
+        user_id,
+        user_name,
+        ip,
+        id0,
+        grid,
+        first_visit,
+        last_visit,
+        visit_count
+    FROM user_log
+    ORDER BY last_visit DESC
+    LIMIT ? OFFSET ?
+    ",
     )
     .bind(per_page)
-    .bind((page - 1) * per_page)
+    .bind(offset)
     .fetch_all(pool)
     .await?;
 

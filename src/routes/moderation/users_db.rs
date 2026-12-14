@@ -16,6 +16,10 @@ pub struct AdminUserRow {
     pub enabled: bool,
     pub approved: bool,
     pub mark_for_deletion: Option<i64>,
+    pub grid_principal_id: Option<String>,
+    pub grid_first_name: Option<String>,
+    pub grid_last_name: Option<String>,
+    pub grid_linked: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -55,15 +59,18 @@ pub async fn list_users_page(
     let per_page = per_page.max(1);
     let offset = (page - 1) * per_page;
 
-    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE verified = 1")
-        .fetch_one(pool)
-        .await?;
+    let total: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE verified = 1 OR grid_linked = 1")
+            .fetch_one(pool)
+            .await?;
 
     let items = sqlx::query_as::<_, AdminUserRow>(
         r#"
-        SELECT id, first_name, last_name, email, role, created_at, last_login, reason, enabled, approved, mark_for_deletion
+        SELECT id, first_name, last_name, email, role, created_at, last_login,
+               reason, enabled, approved, mark_for_deletion,
+               grid_principal_id, grid_first_name, grid_last_name, grid_linked
         FROM users
-        WHERE verified = 1
+        WHERE verified = 1 OR grid_linked = 1
         ORDER BY last_name COLLATE NOCASE,
                  first_name COLLATE NOCASE,
                  id
@@ -81,9 +88,12 @@ pub async fn list_users_page(
 pub async fn list_pending_for_admin(pool: &SqlitePool) -> Result<Vec<AdminUserRow>, sqlx::Error> {
     sqlx::query_as::<_, AdminUserRow>(
         r#"
-        SELECT id, first_name, last_name, email, role, created_at, last_login, reason, enabled, approved, mark_for_deletion
+        SELECT id, first_name, last_name, email, role, created_at, last_login,
+               reason, enabled, approved, mark_for_deletion,
+               grid_principal_id, grid_first_name, grid_last_name, grid_linked
         FROM users
-        WHERE approved = 0 OR (approved = 1 AND verified = 0)
+        WHERE (approved = 0 OR (approved = 1 AND verified = 0))
+          AND grid_linked = 0
         ORDER BY created_at ASC
         "#,
     )

@@ -1,0 +1,17 @@
+<section class="grid-panel grid-unlinked">
+  <h4>⚠ No grid account linked</h4>
+  <p>This user has no OpenSim grid account. They cannot log in to the simulator until one is linked.</p>
+  
+  <div class="row-actions" style="border-top: none; padding-top: 0; margin-top: 0.5rem;">
+    <form method="post" action="/moderation/users/link_grid" class="inline-action">
+      <input type="hidden" name="user_id" value="__USER_ID__">
+      <input type="text" name="uuid" placeholder="00000000-0000-0000-0000-000000000000" required class="text-mini" pattern="^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$" title="Standard UUID format">
+      <button type="submit" class="btn-mini">Link UUID</button>
+    </form>
+
+    <form method="post" action="/moderation/users/generate_grid" class="inline-action" onsubmit="return confirm('Generate a new grid account for this user?');">
+      <input type="hidden" name="user_id" value="__USER_ID__">
+      <button type="submit" class="btn-mini">Generate New User</button>
+    </form>
+  </div>
+</section>
