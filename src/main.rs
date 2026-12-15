@@ -322,13 +322,27 @@ pub(crate) struct JekyllAssets;
 const CONFIG_YML: &str = include_str!("../config.yml");
 const SESSION_KEY: &str = include_str!("../.session_key.txt");
 
-/// serves index.html
+async fn fetch_users_online(
+    client: &reqwest::Client,
+    config: &SiteConfig,
+) -> anyhow::Result<usize> {
+    let stats_url = format!(
+        "{}:{}/SStats/activeconnectionsajax.html",
+        config.grid.grid_url, config.grid.http_port
+    );
+
+    let body = client.get(&stats_url).send().await?.text().await?;
+    let presences = body.matches("Position:").count();
+    Ok(presences)
+}
+
 async fn serve_index(
     session: Session,
     config: web::Data<SiteConfig>,
     status: web::Data<GridStatus>,
+    client: web::Data<reqwest::Client>,
 ) -> HttpResponse {
-    serve_file("index.html", &session, &config, &status).await
+    serve_file("index.html", &session, &config, &status, &client).await
 }
 
 async fn serve_page(
@@ -336,6 +350,7 @@ async fn serve_page(
     session: Session,
     config: web::Data<SiteConfig>,
     status: web::Data<GridStatus>,
+    client: web::Data<reqwest::Client>,
 ) -> HttpResponse {
     let mut target = path.into_inner();
     if target.is_empty() || target.ends_with('/') {
@@ -343,16 +358,15 @@ async fn serve_page(
     } else if !target.contains('.') {
         target.push_str("/index.html");
     }
-    serve_file(&target, &session, &config, &status).await
+    serve_file(&target, &session, &config, &status, &client).await
 }
 
-/// Serve the requested page, but ensure that no unauthenticated users view moderation and admin
-/// level pages.
 async fn serve_file(
     target: &str,
     session: &Session,
     config: &web::Data<SiteConfig>,
     status: &GridStatus,
+    client: &reqwest::Client,
 ) -> HttpResponse {
     let viewer = current_user(session);
 
@@ -378,7 +392,21 @@ async fn serve_file(
     }
 
     let html = String::from_utf8_lossy(&file.data);
-    render_page(&html, viewer.as_ref(), config)
+
+    let body = if html.contains("__USERS_ONLINE__") {
+        let online = match fetch_users_online(client, config).await {
+            Ok(n) => n,
+            Err(e) => {
+                log::warn!("failed to fetch users online: {e:#}");
+                0
+            }
+        };
+        html.replace("__USERS_ONLINE__", &online.to_string())
+    } else {
+        html.into_owned()
+    };
+
+    render_page(&body, viewer.as_ref(), config)
 }
 
 fn is_asset(path: &str) -> bool {

@@ -79,7 +79,6 @@ pub fn initialize_ini(
         &opensim_path.join(GRID_COMMON_INI),
         &opensim_path.join("config-include/GridCommon.ini.example"),
     )?;
-
     let public_host = extract_host(base_url)?;
 
     let gatekeeper = format!("\"http://{public_host}:{}/\"", grid.grid_port);
@@ -165,6 +164,7 @@ pub fn initialize_ini(
 
     let opensim_ini = opensim_path.join(OPENSIM_INI);
 
+    update_ini_setting(&opensim_ini, "WebStats", "enabled", "true")?;
     update_ini_setting(
         &opensim_ini,
         "Architecture",

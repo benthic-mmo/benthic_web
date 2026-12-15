@@ -2,10 +2,14 @@
 layout: default
 title: Benthic Web
 ---
-
 <main class="home-page">
+
   <section class="bubble surface-elevated wavy hero">
     <h1>{{ site.data.welcome_page.welcome }}</h1>
+
+  <div class = bubble> 
+    Users Online: __USERS_ONLINE__ 
+  </div>
     <div class = "bubble">
     <p>{{ site.data.welcome_page.tagline }}</p>
       </div>
@@ -31,7 +35,9 @@ title: Benthic Web
     <div class="bubble surface-base content-card">
       <h2>3. Log in!</h2>
       <p>
-        Use your newly made credentials to log into the grid!
+        In your viewer, set your grid to {{ site.data.settings.grid.grid_url }}:{{ site.data.settings.grid.grid_port }}
+        <span id="grid-endpoint" class="copy-box"
+              data-url="{{ site.data.settings.grid.grid_url }}:{{ site.data.settings.grid.grid_port }}">Copy URL</span>
       </p>
     </div>
   </section>
@@ -116,4 +122,50 @@ title: Benthic Web
     padding: 3rem 1.5rem;
   }
 }
+  .copy-box {
+    display: inline-block;
+    padding: 8px 14px;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    font-family: monospace;
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.2s, border-color 0.2s;
+  }
+
+  .copy-box.copied {
+    border-color: #28a745;
+  }
+
 </style>
+
+<script>
+  const el = document.getElementById('grid-endpoint');
+
+  el.addEventListener('click', async () => {
+    const text = el.dataset.url;
+
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (err) {
+      // Fallback for older browsers / non-secure contexts
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
+
+    // Visual feedback
+    const original = el.textContent;
+    el.classList.add('copied');
+    el.textContent = 'Copied!';
+    setTimeout(() => {
+      el.classList.remove('copied');
+      el.textContent = original;
+    }, 1200);
+  });
+</script>
